@@ -1,0 +1,144 @@
+# orq: local-first coding orchestrator
+
+[Português](README.pt.md)
+
+orq runs coding tasks on local models (Ollama, through OpenCode) and does not trust their claims. It accepts
+a result only when deterministic checks pass. These include tests that the executor never sees. When the
+local models fail, orq climbs a ladder: an advisor hint, a backup model, then a cloud model. A reviewer from
+a different model family checks risky changes. You stay in control from Claude Code or Antigravity, also
+from your phone.
+
+> **Status (2026-12-01): version 0.1, first working path.** The core is built and has unit and flow tests:
+> the ladder, the checks, the sandbox, memory management, the supervisor, the CLI and MCP.
+> The end-to-end test with real models is still to do. Research (Perplexity) and plan generation are
+> **not built yet**. See [Status](#status).
+
+## Why it works this way
+
+These rules come from measurements on this machine on 2026-12-01 (`~/AI_PROJECTS/aqp-results/`):
+
+| Finding | Rule in orq |
+|---|---|
+| The visible test gate was green in 20 of 20 runs, and the code was wrong in 16. | A task passes only when **hidden acceptance tests** also pass. They are written before the work, kept outside the repository, and must fail on the base commit. |
+| A timeout killed the agent client, but its server kept editing the workspace. A background service later resumed old sessions. | Each round runs in **its own process group** against a **private OpenCode server**. After each round, orq kills the group, interrupts the session through the API, and waits until nothing changes. |
+| A local model called the gate again and again after it had passed. | A **supervisor** stops a round on a repeated tool call or when the agent is idle. |
+| A Claude sub-call with the user's MCP servers loaded used ~110k tokens. Without them it used ~6k. | Advisor calls run with **no MCP servers and no tools** (~6k tokens). Reviewer calls have no MCP servers but need read-only tools (~67k tokens measured), so review runs only on risky or escalated tasks, within a daily budget. |
+| Text-only reviewers reject fewer than half of the wrong patches. | Review is a **second line, not the first**. A SUSPECT verdict must come with a probe command. orq runs the probe, and only a probe that fails rejects the patch. |
+
+## How it works
+
+```
+plan.json ──▶ orq (state machine, SQLite)
+                │ for each task, in a git worktree on branch orq/<run>/<task>:
+                ▼
+   ┌── ladder: local primary ─▶ advisor hint ─▶ primary + hint ─▶ local backup ─▶ cloud (Claude)
+   │      after each round: gate ─▶ hidden acceptance tests ─▶ tampering check   (sandboxed, no network)
+   │      pass ─▶ risk ─▶ review by another family (high risk or escalated) ─▶ probe ─▶ commit on branch
+   └── fail on every step ─▶ task "failed" (branch kept for inspection)
+```
+
+- **Workspaces:** each task works in an independent clone (`git clone --no-hardlinks`, no remote), not a
+  `git worktree`: a worktree's `.git` points into your repository, which the sandbox hides. orq fetches a
+  passed result into branch `orq/<run>/<task>` of your repository.
+- **Executors:** `kat-coder:35b` is the primary and `gemma4:26b-a4b` is the backup. A backup should fail
+  *differently* from the primary, so it is from another model family. The choice comes from the F0 runs,
+  which were stopped early after 11 clean runs: gemma4 passed 3 of 3, kat-coder 2 of 3, qwen3.6 2 of 3
+  and qwen3-coder 0 of 2. **This is a provisional choice: the sample is too small to prove a difference.**
+- **Who is called when** (from `orq.example.toml`):
+
+  | Situation | Who | Why |
+  |---|---|---|
+  | First attempts | local primary (2 rounds) | Free, private |
+  | Still failing | **advisor**: Gemini 4 Neon (High) through Antigravity, no tools, gets the diff and the errors, returns ≤ 8 lines. If it fails (quota, no answer): Claude Opus, then the most capable model OpenRouter offers (`anthropic/claude-fable-5.2` first) | A cheap way to unblock the model before a full escalation |
+  | After the hint | local primary (1 round, with the hint) | Uses the hint |
+  | Still failing | local backup (2 rounds, starts again from base) | Different failure modes |
+  | Still failing | cloud executor: Claude Sonnet (1 round, from base) | Last resort |
+  | Passed, risky or escalated | reviewer: agy, or Claude if the author is Google | Never the author's family |
+  | After a failure | every failed check is an event in orq's SQLite state (model, stage, output) | Data for routing; writing to the AQP playbook is **not built yet** |
+
+- **Memory:** this machine has unified memory, so the CPU and GPU share 128 GB. Before a model is loaded,
+  orq checks that `MemAvailable` covers what the model used last time (learned from Ollama), plus a reserve.
+  If there is not enough, orq unloads only models that **it** loaded and that are idle. It never unloads
+  models used by Open WebUI or by your own sessions. If memory is still short, the task waits. At most
+  `max_parallel` local rounds run at once on the whole machine, because memory bandwidth is the limit.
+
+## Install
+
+Requirements: Python ≥ 3.11 (standard library only), git, OpenCode ≥ 2.4, Ollama, bubblewrap (`bwrap`).
+Optional: Claude Code (`claude`) and Antigravity CLI (`agy`) for advisor, cloud and review steps.
+
+```bash
+cd ~/AI_PROJECTS/orquestrador
+bin/orq doctor
+```
+
+`doctor` checks the tools, the configured models in Ollama, the sandbox and the free memory.
+
+## Use
+
+1. **Write a plan.** For each task, give the goal, the criteria, the gate commands, and optionally hidden
+   acceptance tests in a folder **outside** the repository. See `examples/plan.example.json`.
+2. **Run it:**
+
+   ```bash
+   bin/orq run plan.json --repo /path/to/repo --detach
+   bin/orq status <run-id>
+   bin/orq report <run-id>
+   bin/orq abort <run-id>
+   ```
+
+3. **Look at the result.** Each passed task is one commit on branch `orq/<run>/<task>`. orq never merges.
+   You decide.
+
+### From Claude Code, Antigravity or your phone
+
+```bash
+claude mcp add orq -- python3 /home/$USER/AI_PROJECTS/orquestrador/bin/orq mcp
+claude remote-control --name orq          # then use the Claude app on the phone
+```
+
+The MCP tools are `orq_run_start`, `orq_status`, `orq_abort`, `orq_report` and `orq_doctor`. A run is a
+detached process, so it continues when the Claude session ends.
+
+## Security
+
+- **Sandbox (bubblewrap)** for agents, checks and probes:
+  - the system is read-only, and HOME and /tmp are empty;
+  - only the worktree and the tool's own configuration are visible;
+  - checks and probes run **without network**.
+  - The agent cannot read other projects, `~/.ssh` or the hidden tests (tested: `f0/test_sandbox.py`).
+- **OpenRouter** (advisor of last resort) is paid per token and sends the task, the diff and the errors to
+  OpenRouter and the model's provider. It has its own daily limit (`openrouter_calls_per_day`). The key comes
+  from `OPENROUTER_API_KEY` or `~/.config/orq/openrouter.key` (only with mode 600) and is never logged.
+- **No secrets in orq.** Each private OpenCode server gets a random password, stored with mode 0600. The
+  cloud CLIs use their own logins.
+- **Model-written commands** (reviewer probes) run only on a copy of the worktree, in the sandbox.
+- **Nothing reaches your branches** without you: orq commits only to `orq/...` branches.
+- **No dependencies** outside the Python standard library, so there is no supply-chain surface.
+- **Limit:** the sandbox protects files. It is not a network firewall, because the agents need Ollama and
+  the cloud APIs.
+- **Limit:** with `sandbox.enabled = false`, a private OpenCode server does not die when its worker dies
+  (bwrap's `--die-with-parent` is what ties them). If a worker crashes there, run `orq abort <run>`.
+- **Toolchains:** add what the checks need under `[sandbox]`, for example for Rust:
+  `ro = ["~/.cargo", "~/.rustup"]`, a shared build cache in `rw`, and `env` with `CARGO_NET_OFFLINE = "true"`
+  and `CARGO_TARGET_DIR`.
+
+## Configuration
+
+Copy `orq.example.toml` to `~/.config/orq/orq.toml`. Everything that decides who is called and when is
+data in that file: the ladder, review rules, budgets, memory limits, supervisor limits and skills.
+
+## Status
+
+| Part | State |
+|---|---|
+| Process control, sandbox, stop sequence | Built and tested with real OpenCode (`f0/test_stop.py`, `f0/test_sandbox.py`) |
+| Ladder, advisor, checks, tampering, review with probe, commit | Built; flow tests with fake models (`tests/test_engine.py`) |
+| Memory manager, slots, supervisor, CLI, MCP | Built; unit tests (`tests/test_units.py`) |
+| End-to-end with real models | **To do** |
+| Backup model choice | `gemma4:26b-a4b`, provisional: F0 was stopped after 11 clean runs (`~/AI_PROJECTS/aqp-results/f0-2026-12-01/RESUMO.md`) |
+| Research lane (Perplexity) and plan generation | **Not built** (see `PLANO.md` §3.4 and F3/F4) |
+| Lessons into the AQP playbook | **Not built**; failures are recorded as events in orq's state |
+| Long-running daemon | Not needed yet: detached worker processes and SQLite state |
+
+Run the tests: `python3 -m unittest discover -s tests -v`

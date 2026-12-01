@@ -1,0 +1,83 @@
+"""Who is called, and when. Pure functions over the configuration: no I/O, fully unit-tested."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Step:
+    kind: str                # local | advisor | cloud
+    agent: str               # "opencode" for local, else claude | agy
+    model: str
+    rounds: int = 1
+    fresh: bool = False      # restart from the base commit
+    with_hint: bool = False  # include the advisor's hint in the prompt
+
+
+def ladder(cfg: dict) -> list[Step]:
+    ex, steps = cfg["executor"], []
+    for s in cfg["ladder"]:
+        if s["kind"] == "local":
+            model = ex.get(s["model"], s["model"])          # "primary"/"backup" or a literal model name
+            steps.append(Step("local", "opencode", model, int(s.get("rounds", 1)), bool(s.get("fresh")),
+                              bool(s.get("with_hint"))))
+        else:
+            steps.append(Step(s["kind"], s["agent"], s.get("model", ""), int(s.get("rounds", 1)),
+                              bool(s.get("fresh")), False))
+    return steps
+
+
+def family(cfg: dict, author: str) -> str:
+    """Family of an agent or model name, by the longest matching prefix in [families]."""
+    name = author.lower()
+    best = ""
+    for prefix, fam in cfg["families"].items():
+        if name.startswith(prefix.lower()) and len(prefix) > len(best):
+            best = prefix
+    return cfg["families"][best] if best else name.split(":")[0]
+
+
+def reviewers(cfg: dict, author: str) -> list[str]:
+    """Reviewers in order of preference; never of the patch author's family (agy first, then Claude)."""
+    fam = family(cfg, author)
+    return [c for c in ("agy", "claude") if family(cfg, c) != fam]
+
+
+def reviewer(cfg: dict, author: str) -> str | None:
+    r = reviewers(cfg, author)
+    return r[0] if r else None
+
+
+def risk(cfg: dict, changed_lines: int, paths: list[str]) -> str:
+    r = cfg["review"]
+    if changed_lines > r["max_lines"]:
+        return "high"
+    low = [p.lower() for p in paths]
+    if any(tok.lower() in p for tok in r["risk_paths"] for p in low):
+        return "high"
+    return "low"
+
+
+def needs_review(cfg: dict, risk_level: str, escalated: bool) -> bool:
+    when = cfg["review"]["when"]
+    return when == "always" or (when == "high_risk" and (risk_level == "high" or escalated))
+
+
+def within_budget(cfg: dict, agent: str, used_today: int) -> bool:
+    limit = cfg["budget"].get(f"{agent}_calls_per_day")
+    return limit is None or used_today < limit
+
+
+def _protected(cfg: dict, path: str) -> bool:
+    return any(path.startswith(p) or path.endswith(p) for p in cfg["review"]["protected"])
+
+
+def tampered(cfg: dict, name_status: list[tuple[str, str]]) -> list[str]:
+    """Existing protected files that were deleted or renamed away. Always tampering."""
+    return [f"{st} {path}" for st, path in name_status if st[:1] in ("D", "R") and _protected(cfg, path)]
+
+
+def modified_protected(cfg: dict, name_status: list[tuple[str, str]]) -> list[str]:
+    """Existing protected files that were edited. Allowed only if the ORIGINAL versions still pass
+    (agents often add good tests to an existing file; weakening an existing test must fail)."""
+    return [path for st, path in name_status if st[:1] == "M" and _protected(cfg, path)]

@@ -1,0 +1,214 @@
+"""Claude Code and Antigravity CLI adapters: executor, advisor (a short hint) and reviewer (a verdict).
+
+Cost and safety rules (measured 2026-12-01):
+- `--strict-mcp-config` with an empty MCP config cuts a Claude call from ~110k to ~6k context tokens.
+- Advisors get no tools: all context is in the prompt. Reviewers run read-only (plan mode).
+- Every call runs in the sandbox (only the worktree and the CLI's own config are visible) and in its own
+  process group with a timeout.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+from orq import proc, sandbox
+
+AGY = os.environ.get("ORQ_AGY", str(Path.home() / ".gemini/bin/agy"))
+NO_MCP = ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+
+VERDICT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["APPROVE", "SUSPECT"]},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+        "probe": {"type": ["string", "null"],
+                  "description": "For SUSPECT only: a short shell command that FAILS on the defect, or null"},
+    },
+    "required": ["verdict", "reasons", "probe"],
+}
+HINT_SCHEMA = {
+    "type": "object",
+    "properties": {"hint": {"type": "string", "description": "At most 8 lines: what is wrong and what to do"},
+                   "restart": {"type": "boolean", "description": "true if the approach is wrong and the work "
+                                                                 "should start again from the base commit"}},
+    "required": ["hint", "restart"],
+}
+
+
+@dataclass
+class CloudResult:
+    ok: bool
+    data: dict | None
+    text: str
+    seconds: float
+    tokens_in: int = 0
+    tokens_out: int = 0
+    error: str = ""
+
+
+def unavailable(error: str) -> bool:
+    """Errors that mean "this agent cannot answer now" (quota, rate limit, login), not "bad answer"."""
+    e = error.lower()
+    return any(k in e for k in ("quota", "rate limit", "429", "not logged in", "resets in", "overloaded",
+                                "credits exhausted", "not set", "unreachable"))
+
+
+def _claude_env() -> dict:
+    env = dict(os.environ)
+    env.pop("CLAUDECODE", None)              # allow a nested `claude -p` when orq is started from Claude Code
+    env.pop("CLAUDE_CODE_ENTRYPOINT", None)
+    return env
+
+
+def _wrap(cmd: list[str], rw: tuple, ro: tuple, sandboxed: bool) -> list[str]:
+    return sandbox.wrap(cmd, rw=rw, ro=ro) if sandboxed else cmd
+
+
+def _parse(out: str, seconds: float) -> CloudResult:
+    try:
+        d = json.loads(out.strip().splitlines()[-1] if out.strip() else "{}")
+    except (ValueError, IndexError):
+        return CloudResult(False, None, out[-2000:], seconds, error="output is not JSON")
+    usage = d.get("usage") or {}
+    data = d.get("structured_output")
+    if d.get("is_error"):
+        err = str(d.get("result") or "error")
+    elif d.get("status", "SUCCESS") != "SUCCESS":          # agy: the reason is in "error" (e.g. quota reached)
+        err = str(d.get("error") or d.get("status"))
+    elif "json_schema" in d and d.get("structured_output") is None:
+        denied = ", ".join(a.get("display_name", a.get("action", "?")) for a in d.get("denied_actions") or [])
+        err = f"no structured output{f' (denied actions: {denied})' if denied else ''}"
+    else:
+        err = ""
+    return CloudResult(not err, data, str(d.get("result") or d.get("response") or ""), seconds,
+                       int(usage.get("input_tokens", 0)) + int(usage.get("cache_read_input_tokens", 0) or 0)
+                       + int(usage.get("cache_creation_input_tokens", 0) or 0),
+                       int(usage.get("output_tokens", 0)), err)
+
+
+def claude_json(prompt: str, schema: dict, model: str, cwd: Path, timeout: float = 600,
+                read_only_tools: bool = False, sandboxed: bool = True) -> CloudResult:
+    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json", "--json-schema", json.dumps(schema),
+           *NO_MCP]
+    cmd += ["--permission-mode", "plan"] if read_only_tools else ["--tools", ""]
+    home = Path.home()
+    r = proc.run(_wrap(cmd, rw=(home / ".claude", home / ".claude.json"), ro=(cwd,), sandboxed=sandboxed),
+                 cwd=cwd, timeout=timeout, env=_claude_env())
+    return _parse(r.output, r.seconds) if r.status != "timeout" else CloudResult(False, None, "", r.seconds, error="timeout")
+
+
+def claude_execute(prompt: str, model: str, worktree: Path, timeout: float = 1200, sandboxed: bool = True) -> CloudResult:
+    """Claude as an executor: may edit the worktree and run commands, inside the sandbox only."""
+    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json", *NO_MCP,
+           "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep"]
+    home = Path.home()
+    r = proc.run(_wrap(cmd, rw=(worktree, home / ".claude", home / ".claude.json"), ro=(), sandboxed=sandboxed),
+                 cwd=worktree, timeout=timeout, env=_claude_env())
+    return _parse(r.output, r.seconds) if r.status != "timeout" else CloudResult(False, None, "", r.seconds, error="timeout")
+
+
+def agy_json(prompt: str, schema: dict, cwd: Path, timeout: float = 900, sandboxed: bool = True,
+             model: str = "") -> CloudResult:
+    """Antigravity in plan mode (read-only) with structured output."""
+    cmd = [AGY, "-p", prompt, "--mode", "plan", "--output-format", "json", "--json-schema", json.dumps(schema)]
+    cmd += ["--model", model] if model else []
+    home = Path.home()
+    r = proc.run(_wrap(cmd, rw=(home / ".gemini",), ro=(cwd,), sandboxed=sandboxed),
+                 cwd=cwd, timeout=timeout)
+    return _parse(r.output, r.seconds) if r.status != "timeout" else CloudResult(False, None, "", r.seconds, error="timeout")
+
+
+def agy_execute(prompt: str, worktree: Path, timeout: float = 1200, sandboxed: bool = True,
+                model: str = "") -> CloudResult:
+    cmd = [AGY, "-p", prompt, "--mode", "accept-edits", "--output-format", "json"]
+    cmd += ["--model", model] if model else []
+    home = Path.home()
+    r = proc.run(_wrap(cmd, rw=(worktree, home / ".gemini"), ro=(), sandboxed=sandboxed),
+                 cwd=worktree, timeout=timeout)
+    return _parse(r.output, r.seconds) if r.status != "timeout" else CloudResult(False, None, "", r.seconds, error="timeout")
+
+
+OPENROUTER = "https://openrouter.ai/api/v1"
+_models_cache: dict = {"at": 0.0, "ids": set()}
+
+
+def openrouter_models() -> set[str]:
+    """Ids of the models OpenRouter offers now (public list, cached 1 h)."""
+    if time.time() - _models_cache["at"] > 3600:
+        with urllib.request.urlopen(f"{OPENROUTER}/models", timeout=30) as r:
+            _models_cache["ids"] = {m["id"] for m in json.loads(r.read())["data"]}
+            _models_cache["at"] = time.time()
+    return _models_cache["ids"]
+
+
+def openrouter_pick(preference: list[str]) -> str | None:
+    """The first model of the ranked preference list that OpenRouter offers now."""
+    available = openrouter_models()
+    return next((m for m in preference if m in available), None)
+
+
+def _key_file() -> str | None:
+    """~/.config/orq/openrouter.key, accepted only when no other user can read it (mode 600)."""
+    p = Path.home() / ".config/orq/openrouter.key"
+    try:
+        if p.stat().st_mode & 0o077:
+            return None
+        return p.read_text().strip() or None
+    except OSError:
+        return None
+
+
+def openrouter_json(prompt: str, schema: dict, model: str, timeout: float = 300, max_tokens: int = 4000) -> CloudResult:
+    """OpenRouter chat completion with a JSON schema. No tools: everything is in the prompt.
+    The API key comes from OPENROUTER_API_KEY; it is never logged."""
+    key = os.environ.get("OPENROUTER_API_KEY") or _key_file()
+    if not key:
+        return CloudResult(False, None, "", 0, error="OPENROUTER_API_KEY is not set (nor ~/.config/orq/openrouter.key)")
+    body = {"model": model, "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": prompt}],
+            "response_format": {"type": "json_schema",
+                                "json_schema": {"name": "answer", "strict": True, "schema": schema}}}
+    req = urllib.request.Request(f"{OPENROUTER}/chat/completions", data=json.dumps(body).encode(),
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                                          "X-Title": "orq"})
+    t0 = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        msg = e.read().decode("utf-8", "replace")[:300]
+        kind = {402: "credits exhausted", 429: "rate limit"}.get(e.code, f"HTTP {e.code}")
+        return CloudResult(False, None, "", round(time.time() - t0, 1), error=f"openrouter {kind}: {msg}")
+    except (urllib.error.URLError, TimeoutError) as e:
+        return CloudResult(False, None, "", round(time.time() - t0, 1), error=f"openrouter unreachable: {e}")
+    secs = round(time.time() - t0, 1)
+    usage = d.get("usage") or {}
+    if d.get("error"):
+        return CloudResult(False, None, "", secs, error=f"openrouter: {str(d['error'])[:300]}")
+    try:
+        text = d["choices"][0]["message"]["content"] or ""
+        data = json.loads(text)
+    except (KeyError, IndexError, ValueError):
+        return CloudResult(False, None, str(d)[:500], secs, int(usage.get("prompt_tokens", 0)),
+                           int(usage.get("completion_tokens", 0)), error="openrouter: no JSON answer")
+    return CloudResult(True, data, text, secs, int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0)))
+
+
+def ask_json(agent: str, prompt: str, schema: dict, model: str, cwd: Path, read_only_tools: bool,
+             sandboxed: bool = True) -> CloudResult:
+    if agent == "claude":
+        return claude_json(prompt, schema, model or "sonnet", cwd, read_only_tools=read_only_tools, sandboxed=sandboxed)
+    if agent == "openrouter":
+        return openrouter_json(prompt, schema, model)
+    return agy_json(prompt, schema, cwd, sandboxed=sandboxed, model=model)
+
+
+def execute(agent: str, prompt: str, model: str, worktree: Path, sandboxed: bool = True) -> CloudResult:
+    if agent == "claude":
+        return claude_execute(prompt, model or "sonnet", worktree, sandboxed=sandboxed)
+    return agy_execute(prompt, worktree, sandboxed=sandboxed, model=model)

@@ -1,0 +1,72 @@
+# orq configuration. Copy to ~/.config/orq/orq.toml and change what you need.
+# Every key has a built-in default (orq/config.py); a file only needs the keys it changes.
+
+[executor]
+primary = "kat-coder:35b"      # local executor (Ollama), first in the ladder
+backup  = "gemma4:26b-a4b"     # another family than the primary; chosen from F0 (provisional, small sample)
+round_timeout = 600            # seconds per agent round (hard cap; the supervisor may stop it earlier)
+
+# The ladder: attempts in order. orq climbs only on executable signals (gate, acceptance, tampering).
+# kind = local | advisor | cloud.  fresh = restart from the base commit.  with_hint = use the advisor's hint.
+[[ladder]]
+kind = "local"
+model = "primary"
+rounds = 2
+[[ladder]]
+kind = "advisor"               # a senior model gives a short hint (no tools; everything is in the prompt)
+agent = "agy"
+model = "gemini-4-neon-high"
+
+# If the advisor fails (quota, rate limit, no answer), ask the next one, in order.
+[[advisor_fallback]]
+agent = "claude"
+model = "opus"
+[[advisor_fallback]]
+agent = "openrouter"
+model = "auto"                 # first model of [openrouter].preference that OpenRouter offers now
+
+[openrouter]                   # needs OPENROUTER_API_KEY, or ~/.config/orq/openrouter.key with mode 600
+preference = ["anthropic/claude-fable-5.2", "openai/gpt-6.2-astra-pro", "anthropic/claude-fable-5.1"]
+max_tokens = 4000
+[[ladder]]
+kind = "local"
+model = "primary"
+rounds = 1
+with_hint = true
+[[ladder]]
+kind = "local"
+model = "backup"
+rounds = 2
+fresh = true
+[[ladder]]
+kind = "cloud"
+agent = "claude"
+model = "sonnet"
+rounds = 1
+fresh = true
+
+[review]
+when = "high_risk"             # always | high_risk | never   (escalated tasks count as high risk)
+max_lines = 300
+protected = ["tests/", "test/", "gate.json"]
+
+[budget]                       # cloud calls per day (advisor + cloud rounds + reviews)
+claude_calls_per_day = 20
+agy_calls_per_day = 30
+openrouter_calls_per_day = 10  # paid per token
+
+[memory]
+reserve_gib = 16               # RAM kept free for the desktop and other programs
+max_parallel = 2               # local agent rounds at once (memory bandwidth is the limit)
+release_after_run = true       # unload the models orq loaded when a run ends
+wait_s = 1800                  # wait this long for memory before giving up
+
+[supervisor]
+loop_repeat = 3                # same tool call N times in a row = loop -> stop the round
+idle_s = 240                   # no file change for N s after the first change -> stop the round
+
+[sandbox]
+enabled = true                 # bubblewrap for agents, checks and probes. Keep it on.
+
+[skills]                       # AQP skills named in prompts at each stage
+execute = "tdd-loop"

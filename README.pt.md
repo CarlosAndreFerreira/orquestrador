@@ -1,0 +1,151 @@
+# orq: orquestrador de código local-first
+
+[English](README.md)
+
+O orq corre tarefas de programação em modelos locais (o Ollama, através do OpenCode) e não confia no que
+eles dizem. Só aceita um resultado quando as verificações determinísticas passam, incluindo testes que o
+executor nunca vê. Quando os modelos locais falham, o orq sobe uma escada: uma dica de um advisor, um
+modelo de backup e, por fim, um modelo da cloud. Um revisor de outra família de modelos verifica as
+mudanças de risco. Controlas tudo a partir do Claude Code ou do Antigravity, também no telemóvel.
+
+> **Estado (2026-12-01): versão 0.1, primeiro caminho a funcionar.** O núcleo está construído e tem testes
+> unitários e de fluxo: a escada, as verificações, o sandbox, a gestão de memória, o supervisor, a CLI e
+> o MCP. Falta o teste ponta a ponta com modelos reais. A pesquisa (Perplexity) e a geração de planos
+> **ainda não estão construídas**. Ver [Estado](#estado).
+
+## Porque funciona assim
+
+Estas regras vêm de medições feitas nesta máquina a 2026-12-01 (`~/AI_PROJECTS/aqp-results/`):
+
+| O que se mediu | Regra no orq |
+|---|---|
+| O gate com os testes visíveis ficou verde em 20 de 20 corridas, e o código estava errado em 16. | Uma tarefa só passa se **testes de aceitação escondidos** também passarem. São escritos antes do trabalho, ficam fora do repositório e têm de falhar no commit base. |
+| Um limite de tempo matou o cliente do agente, mas o servidor dele continuou a editar o workspace. Um serviço em segundo plano retomou depois sessões antigas. | Cada volta corre **no seu próprio grupo de processos**, contra um **servidor OpenCode privado**. No fim de cada volta, o orq mata o grupo, interrompe a sessão pela API e espera até nada mudar. |
+| Um modelo local chamou o gate vezes sem conta depois de este passar. | Um **supervisor** para a volta quando há uma chamada de ferramenta repetida ou quando o agente fica parado. |
+| Uma chamada ao Claude com os teus servidores MCP carregados gastou cerca de 110k tokens. Sem eles, gastou cerca de 6k. | As chamadas ao advisor correm **sem servidores MCP e sem ferramentas** (cerca de 6k tokens). As do revisor também não têm servidores MCP, mas precisam de ferramentas de leitura (mediram-se cerca de 67k tokens). Por isso, a revisão só corre em tarefas com risco ou escaladas, dentro de um orçamento diário. |
+| Os revisores que só leem texto rejeitam menos de metade dos patches errados. | A revisão é **a segunda linha, não a primeira**. Um veredicto SUSPECT tem de trazer um comando de sonda. O orq corre a sonda, e só uma sonda que falha rejeita o patch. |
+
+## Como funciona
+
+```
+plan.json ──▶ orq (máquina de estados, SQLite)
+                │ para cada tarefa, num git worktree no branch orq/<run>/<tarefa>:
+                ▼
+   ┌── escada: local primário ─▶ dica do advisor ─▶ primário + dica ─▶ local backup ─▶ cloud (Claude)
+   │      depois de cada volta: gate ─▶ testes de aceitação escondidos ─▶ verificação de alterações aos testes
+   │      (tudo em sandbox, sem rede)
+   │      passa ─▶ risco ─▶ revisão por outra família (risco alto ou escalada) ─▶ sonda ─▶ commit no branch
+   └── falha em todos os passos ─▶ tarefa "failed" (o branch fica para inspeção)
+```
+
+- **Espaços de trabalho:** cada tarefa trabalha num clone independente (`git clone --no-hardlinks`, sem
+  remote), e não num `git worktree`: o `.git` de um worktree aponta para o teu repositório, que o sandbox
+  esconde. O orq traz um resultado aprovado para o branch `orq/<run>/<tarefa>` do teu repositório.
+- **Executores:** o `kat-coder:35b` é o primário e o `gemma4:26b-a4b` é o backup. O backup deve falhar
+  de forma *diferente* do primário, por isso é de outra família de modelos. A escolha vem da F0, que foi
+  parada mais cedo, com 11 corridas limpas: o gemma4 passou 3 de 3, o kat-coder 2 de 3, o qwen3.6 2 de 3
+  e o qwen3-coder 0 de 2. **É uma escolha provisória: a amostra é pequena demais para provar uma diferença.**
+- **Quem é chamado e quando** (de `orq.example.toml`):
+
+  | Situação | Quem | Porquê |
+  |---|---|---|
+  | Primeiras tentativas | local primário (2 voltas) | Grátis e privado |
+  | Continua a falhar | **advisor**: o Gemini 4 Neon (High) através do Antigravity, sem ferramentas, recebe o diff e os erros e devolve até 8 linhas. Se falhar (quota, sem resposta): o Claude Opus e depois o modelo mais capaz que o OpenRouter tiver (primeiro o `anthropic/claude-fable-5.2`) | Uma forma barata de desbloquear o modelo antes de escalar |
+  | Depois da dica | local primário (1 volta, com a dica) | Aproveita a dica |
+  | Continua a falhar | local backup (2 voltas, recomeça do commit base) | Falha de outra maneira |
+  | Continua a falhar | executor na cloud: Claude Sonnet (1 volta, do commit base) | Último recurso |
+  | Passou, com risco ou escalada | revisor: agy, ou o Claude se o autor for da Google | Nunca da família do autor |
+  | Depois de uma falha | cada verificação falhada fica como evento no estado SQLite do orq (modelo, fase, saída) | Dados para o routing; escrever no playbook do AQP **ainda não está construído** |
+
+- **Memória:** esta máquina tem memória unificada, ou seja, o CPU e a GPU partilham os 128 GB. Antes de
+  carregar um modelo, o orq confirma que o `MemAvailable` chega para o que o modelo usou da última vez
+  (aprendido do Ollama), mais uma reserva. Se não chegar, descarrega só os modelos que **ele próprio**
+  carregou e que estão parados. Nunca descarrega modelos do Open WebUI nem das tuas sessões. Se mesmo
+  assim faltar memória, a tarefa espera. Na máquina toda, correm no máximo `max_parallel` voltas locais
+  ao mesmo tempo, porque o limite é a largura de banda da memória.
+
+## Instalar
+
+Requisitos: Python ≥ 3.11 (só a biblioteca padrão), git, OpenCode ≥ 2.4, Ollama e bubblewrap (`bwrap`).
+Opcional: Claude Code (`claude`) e o CLI do Antigravity (`agy`), para os passos de advisor, cloud e revisão.
+
+```bash
+cd ~/AI_PROJECTS/orquestrador
+bin/orq doctor
+```
+
+O `doctor` verifica as ferramentas, os modelos configurados no Ollama, o sandbox e a memória livre.
+
+## Usar
+
+1. **Escreve um plano.** Para cada tarefa, indica o objetivo, os critérios, os comandos do gate e,
+   opcionalmente, testes de aceitação escondidos numa pasta **fora** do repositório. Ver
+   `examples/plan.example.json`.
+2. **Corre o plano:**
+
+   ```bash
+   bin/orq run plan.json --repo /caminho/do/repo --detach
+   bin/orq status <run-id>
+   bin/orq report <run-id>
+   bin/orq abort <run-id>
+   ```
+
+3. **Vê o resultado.** Cada tarefa que passa é um commit no branch `orq/<run>/<tarefa>`. O orq nunca faz
+   merge: és tu que decides.
+
+### A partir do Claude Code, do Antigravity ou do telemóvel
+
+```bash
+claude mcp add orq -- python3 /home/$USER/AI_PROJECTS/orquestrador/bin/orq mcp
+claude remote-control --name orq          # depois usa a app do Claude no telemóvel
+```
+
+As ferramentas MCP são `orq_run_start`, `orq_status`, `orq_abort`, `orq_report` e `orq_doctor`. Uma
+execução é um processo independente, por isso continua quando a sessão do Claude termina.
+
+## Segurança
+
+- **Sandbox (bubblewrap)** para os agentes, as verificações e as sondas:
+  - o sistema fica só de leitura, e a HOME e o /tmp ficam vazios;
+  - só se veem o worktree e a configuração da própria ferramenta;
+  - as verificações e as sondas correm **sem rede**.
+  - O agente não consegue ler outros projetos, o `~/.ssh` nem os testes escondidos (testado em
+    `f0/test_sandbox.py`).
+- **O OpenRouter** (o último advisor) é pago por token e envia a tarefa, o diff e os erros para o
+  OpenRouter e para o fornecedor do modelo. Tem um limite diário próprio (`openrouter_calls_per_day`). A
+  chave vem de `OPENROUTER_API_KEY` ou de `~/.config/orq/openrouter.key` (só com permissões 0600) e nunca
+  aparece nos registos.
+- **O orq não guarda segredos.** Cada servidor OpenCode privado recebe uma password aleatória, guardada
+  com permissões 0600. Os CLIs da cloud usam os seus próprios logins.
+- **Comandos escritos por modelos** (as sondas do revisor) correm só numa cópia do worktree, no sandbox.
+- **Nada chega aos teus branches** sem ti: o orq só faz commits em branches `orq/...`.
+- **Sem dependências** além da biblioteca padrão do Python, por isso não há superfície de cadeia de
+  fornecimento.
+- **Limite:** o sandbox protege os ficheiros. Não é uma firewall de rede, porque os agentes precisam do
+  Ollama e das APIs da cloud.
+- **Limite:** com `sandbox.enabled = false`, um servidor OpenCode privado não morre quando o worker morre
+  (é o `--die-with-parent` do bwrap que os liga). Se um worker falhar nesse modo, corre `orq abort <run>`.
+- **Ferramentas de compilação:** acrescenta em `[sandbox]` o que as verificações precisam. Por exemplo,
+  para Rust: `ro = ["~/.cargo", "~/.rustup"]`, uma cache de compilação partilhada em `rw`, e em `env`
+  `CARGO_NET_OFFLINE = "true"` e `CARGO_TARGET_DIR`.
+
+## Configuração
+
+Copia `orq.example.toml` para `~/.config/orq/orq.toml`. Tudo o que decide quem é chamado e quando são
+dados nesse ficheiro: a escada, as regras de revisão, os orçamentos, os limites de memória, os limites do
+supervisor e as skills.
+
+## Estado
+
+| Parte | Estado |
+|---|---|
+| Controlo de processos, sandbox, sequência de paragem | Construído e testado com o OpenCode real (`f0/test_stop.py`, `f0/test_sandbox.py`) |
+| Escada, advisor, verificações, alterações aos testes, revisão com sonda, commit | Construído; testes de fluxo com modelos falsos (`tests/test_engine.py`) |
+| Gestor de memória, slots, supervisor, CLI, MCP | Construído; testes unitários (`tests/test_units.py`) |
+| Teste ponta a ponta com modelos reais | **Por fazer** |
+| Escolha do modelo de backup | `gemma4:26b-a4b`, provisório: a F0 foi parada com 11 corridas limpas (`~/AI_PROJECTS/aqp-results/f0-2026-12-01/RESUMO.md`) |
+| Pesquisa (Perplexity) e geração de planos | **Não construído** (ver `PLANO.md` §3.4 e as fases F3 e F4) |
+| Lições no playbook do AQP | **Não construído**; as falhas ficam como eventos no estado do orq |
+| Daemon permanente | Ainda não é preciso: há processos independentes e estado em SQLite |
+
+Correr os testes: `python3 -m unittest discover -s tests -v`

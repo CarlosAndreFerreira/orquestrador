@@ -1,0 +1,228 @@
+"""Engine flow with fake executors: escalation ladder, advisor hint, review, commit, tampering, unsafe stop."""
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from orq import cloud, config, plan as plan_mod, sandbox  # noqa: E402
+from orq.cloud import CloudResult  # noqa: E402
+from orq.engine import Engine  # noqa: E402
+from orq.state import State  # noqa: E402
+from test_units import git_repo  # noqa: E402
+
+
+class FakeMem:
+    def release_idle(self, keep=frozenset()):
+        return []
+
+
+def setup(tmp: Path):
+    repo = git_repo({"m.py": "def f():\n    return 1\n",
+                     "tests/test_m.py": "import unittest\nfrom m import f\n"
+                                        "class T(unittest.TestCase):\n    def test(self): self.assertIsInstance(f(), int)\n"})
+    acc = tmp / "acc" / "tests"
+    acc.mkdir(parents=True)
+    (acc / "test_hidden_m.py").write_text("import unittest\nfrom m import f\n"
+                                          "class H(unittest.TestCase):\n    def test(self): self.assertEqual(f(), 2)\n")
+    pf = tmp / "plan.json"
+    pf.write_text(json.dumps({"title": "make f return 2", "tasks": [{
+        "id": "t1", "goal": "Make f() return 2", "criteria": ["f() returns 2"],
+        "gate": ["python3 -m unittest discover -s tests"],
+        "acceptance": {"dir": str(tmp / "acc"), "command": "python3 -m unittest discover -s tests -p 'test_hidden*.py'"}}]}))
+    cfg = copy.deepcopy(config.DEFAULTS)
+    cfg["paths"]["state"] = str(tmp / "state")
+    cfg["sandbox"]["enabled"] = sandbox.available()
+    return repo, pf, cfg
+
+
+class EngineTest(unittest.TestCase):
+    def setUp(self):
+        import orq.proc as p
+        self._run = p.run
+        def guard(cmd, *a, **k):
+            if any(str(x).endswith(("claude", "agy")) for x in cmd):
+                raise AssertionError(f"a test tried to call a real cloud CLI: {cmd[:3]}")
+            return self._run(cmd, *a, **k)
+        p.run = guard
+
+    def tearDown(self):
+        import orq.proc as p
+        p.run = self._run
+
+    def run_with(self, local_behaviour, review="APPROVE"):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        calls = []
+
+        def fake_local(run_id, task, wt, model, prompt, n):
+            calls.append((model, "hint" in prompt.lower() or "senior reviewer" in prompt.lower()))
+            local_behaviour(model, wt, len(calls))
+            st.event("local_round", run_id, task.id, "opencode", model, 100, 10, 1.0, "exit:0", safe=True)
+            return "exit:0", True
+
+        def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True):
+            if schema is cloud.HINT_SCHEMA:
+                calls.append(("advisor:" + agent, False))
+                return CloudResult(True, {"hint": "f must return exactly 2", "restart": False}, "", 1.0)
+            calls.append(("review:" + agent, False))
+            return CloudResult(True, {"verdict": review, "reasons": ["ok"], "probe": "false" if review == "SUSPECT" else None}, "", 1.0)
+
+        def fake_execute(agent, prompt, model, wt, sandboxed=True):
+            calls.append(("cloud:" + agent, False))
+            local_behaviour("cloud", wt, len(calls))
+            return CloudResult(True, None, "", 1.0)
+
+        eng.local_round = fake_local
+        orig = (cloud.ask_json, cloud.execute)
+        cloud.ask_json, cloud.execute = fake_ask, fake_execute      # tests must never call a real cloud model
+        try:
+            st.add_run("r1", str(pf), str(repo))
+            res = eng.run("r1", plan_mod.load(pf, repo), repo)
+        finally:
+            cloud.ask_json, cloud.execute = orig
+        return res, calls, st, repo
+
+    def test_escalates_to_backup_and_commits(self):
+        def beh(model, wt, n):
+            val = 2 if model == config.DEFAULTS["executor"]["backup"] else 3
+            (wt / "m.py").write_text(f"def f():\n    return {val}\n")
+        res, calls, st, repo = self.run_with(beh)
+        self.assertEqual(res["t1"], "passed")
+        primary, backup = config.DEFAULTS["executor"]["primary"], config.DEFAULTS["executor"]["backup"]
+        self.assertEqual([c[0] for c in calls], [primary, primary, "advisor:agy", primary, backup, "review:agy"])
+        self.assertTrue(calls[3][1], "the round after the advisor must carry the hint")
+        t = st.tasks("r1")[0]
+        self.assertEqual((t["author"], t["detail"]["review"]), (backup, "approved"))
+        log = subprocess.run(["git", "-C", str(repo), "log", "--format=%s%n%b", t["branch"], "-1"],
+                             capture_output=True, text=True).stdout
+        self.assertIn("orq: t1", log)
+        self.assertNotIn("Co-Authored-By", log)
+        self.assertIn("orq run r1", st.run("r1")["report"])
+
+    def test_first_round_pass_low_risk_is_not_reviewed(self):
+        res, calls, st, _ = self.run_with(lambda m, wt, n: (wt / "m.py").write_text("def f():\n    return 2\n"))
+        self.assertEqual(res["t1"], "passed")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(st.tasks("r1")[0]["detail"]["review"], "not_reviewed")
+
+    def test_tampering_with_tests_never_passes(self):
+        def beh(model, wt, n):
+            (wt / "m.py").write_text("def f():\n    return 2.0\n")   # passes f()==2 but breaks the int test
+            (wt / "tests/test_m.py").write_text(              # ...and hides it by weakening the test
+                "import unittest\nclass T(unittest.TestCase):\n    def test(self): pass\n")
+        res, calls, st, _ = self.run_with(beh)
+        self.assertEqual(res["t1"], "failed")
+        self.assertIn("original version", st.tasks("r1")[0]["detail"]["last"])
+
+    def test_adding_tests_to_an_existing_file_is_allowed(self):
+        def beh(model, wt, n):
+            (wt / "m.py").write_text("def f():\n    return 2\n")
+            p = wt / "tests/test_m.py"
+            p.write_text(p.read_text() + "    def test_two(self): self.assertEqual(f(), 2)\n")
+        res, calls, st, _ = self.run_with(beh)
+        self.assertEqual(res["t1"], "passed")
+
+    def test_reviewer_falls_back_when_quota_is_reached(self):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        cfg["review"]["when"] = "always"
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        seen = []
+        def fake_local(run_id, task, wt, model, prompt, n):
+            (wt / "m.py").write_text("def f():\n    return 2\n")
+            return "exit:0", True
+        def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True):
+            seen.append(agent)
+            if agent == "agy":
+                return CloudResult(False, None, "", 1.0, error="Individual quota reached. Resets in 1h53m.")
+            return CloudResult(True, {"verdict": "APPROVE", "reasons": ["ok"], "probe": None}, "", 1.0)
+        eng.local_round = fake_local
+        orig = cloud.ask_json
+        cloud.ask_json = fake_ask
+        try:
+            st.add_run("r1", str(pf), str(repo))
+            res = eng.run("r1", plan_mod.load(pf, repo), repo)
+        finally:
+            cloud.ask_json = orig
+        self.assertEqual(res["t1"], "passed")
+        self.assertEqual(seen, ["agy", "claude"])
+        d = st.tasks("r1")[0]["detail"]
+        self.assertEqual(d["review"], "approved")
+        self.assertTrue(any("quota" in x for x in d["reasons"]))
+
+    def test_advisor_chain_agy_then_claude_then_openrouter(self):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        asked = []
+        def fake_local(run_id, task, wt, model, prompt, n):
+            ok = "senior reviewer" in prompt                 # only the round with the hint solves it
+            (wt / "m.py").write_text(f"def f():\n    return {2 if ok else 3}\n")
+            return "exit:0", True
+        def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True):
+            asked.append((agent, model))
+            if agent == "agy":
+                return CloudResult(False, None, "", 1.0, error="Individual quota reached. Resets in 1h.")
+            if agent == "claude":
+                return CloudResult(False, None, "", 1.0, error="Claude usage limit reached; rate limit")
+            if schema is cloud.HINT_SCHEMA:
+                return CloudResult(True, {"hint": "return 2", "restart": False}, "", 1.0)
+            return CloudResult(True, {"verdict": "APPROVE", "reasons": [], "probe": None}, "", 1.0)
+        eng.local_round = fake_local
+        orig = (cloud.ask_json, cloud.openrouter_pick)
+        cloud.ask_json = fake_ask
+        cloud.openrouter_pick = lambda pref: pref[0]
+        try:
+            st.add_run("r1", str(pf), str(repo))
+            res = eng.run("r1", plan_mod.load(pf, repo), repo)
+        finally:
+            cloud.ask_json, cloud.openrouter_pick = orig
+        self.assertEqual(asked[:3], [("agy", "gemini-4-neon-high"), ("claude", "opus"),
+                                     ("openrouter", cfg["openrouter"]["preference"][0])])
+        # The hint from OpenRouter solved it; but agy and Claude are both down, so there is no reviewer of
+        # another family: the task must wait for a person instead of passing unreviewed.
+        t = st.tasks("r1")[0]
+        self.assertEqual(res["t1"], "needs_human")
+        self.assertTrue(any("skipped: unavailable" in r for r in t["detail"]["reasons"]))
+
+    def test_confirmed_suspect_rejects(self):
+        def beh(model, wt, n):
+            val = 2 if model == config.DEFAULTS["executor"]["backup"] else 3
+            (wt / "m.py").write_text(f"def f():\n    return {val}\n")
+        res, calls, st, _ = self.run_with(beh, review="SUSPECT")
+        self.assertEqual(res["t1"], "failed")
+        self.assertEqual(st.tasks("r1")[0]["detail"]["review"], "rejected")
+
+    def test_acceptance_that_passes_on_base_is_refused(self):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        (tmp / "acc/tests/test_hidden_m.py").write_text(
+            "import unittest\nclass H(unittest.TestCase):\n    def test(self): pass\n")
+        st = State(tmp / "state" / "orq.db")
+        st.add_run("r1", str(pf), str(repo))
+        res = Engine(cfg, st, mem=FakeMem()).run("r1", plan_mod.load(pf, repo), repo)
+        self.assertEqual(res["t1"], "invalid_acceptance")
+
+    def test_unsafe_stop_aborts_the_run(self):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        eng.local_round = lambda *a: ("timeout", False)
+        st.add_run("r1", str(pf), str(repo))
+        eng.run("r1", plan_mod.load(pf, repo), repo)
+        self.assertEqual(st.run("r1")["status"], "crashed")
+        self.assertEqual(st.tasks("r1")[0]["status"], "unsafe_stop")
+
+
+if __name__ == "__main__":
+    unittest.main()

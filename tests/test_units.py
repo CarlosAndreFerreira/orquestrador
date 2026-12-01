@@ -1,0 +1,281 @@
+"""Unit tests. No GPU, no cloud: models and CLIs are replaced by fakes. Run: python3 -m unittest -v"""
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from orq import config, mcp, plan, policy, proc, sandbox, verify  # noqa: E402
+from orq.opencode import LoopDetector, tool_calls  # noqa: E402
+from orq.resources import GIB, MemoryManager  # noqa: E402
+
+CFG = config.load(None) if False else copy.deepcopy(config.DEFAULTS)
+config.validate(CFG)
+
+
+def git_repo(files: dict) -> Path:
+    d = Path(tempfile.mkdtemp(prefix="orq-t-"))
+    for name, text in files.items():
+        (d / name).parent.mkdir(parents=True, exist_ok=True)
+        (d / name).write_text(text)
+    for c in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]):
+        subprocess.run(["git", "-C", str(d), *c], check=True, capture_output=True)
+    return d
+
+
+class PolicyTest(unittest.TestCase):
+    def test_ladder_resolves_roles(self):
+        steps = policy.ladder(CFG)
+        self.assertEqual(steps[0].model, CFG["executor"]["primary"])
+        self.assertEqual([s.kind for s in steps], ["local", "advisor", "local", "local", "cloud"])
+        self.assertTrue(steps[2].with_hint and steps[3].fresh)
+
+    def test_reviewer_is_never_the_authors_family(self):
+        self.assertEqual(policy.reviewer(CFG, "kat-coder:35b"), "agy")
+        self.assertEqual(policy.reviewer(CFG, "claude"), "agy")
+        self.assertEqual(policy.reviewer(CFG, "agy"), "claude")
+        self.assertEqual(policy.family(CFG, "gemma4:26b-a4b"), "gemma")
+        self.assertEqual(policy.family(CFG, "qwen3.6:35b-a3b"), "qwen")
+
+    def test_risk_and_review(self):
+        self.assertEqual(policy.risk(CFG, 10, ["src/app.py"]), "low")
+        self.assertEqual(policy.risk(CFG, 10, ["src/auth/login.py"]), "high")
+        self.assertEqual(policy.risk(CFG, 999, ["a.py"]), "high")
+        self.assertFalse(policy.needs_review(CFG, "low", escalated=False))
+        self.assertTrue(policy.needs_review(CFG, "low", escalated=True))
+
+    def test_tampering_rules(self):
+        self.assertEqual(policy.tampered(CFG, [("A", "tests/test_new.py"), ("M", "src/x.py")]), [])
+        self.assertEqual(policy.tampered(CFG, [("M", "tests/test_x.py")]), [])          # judged by running it
+        self.assertEqual(policy.modified_protected(CFG, [("M", "tests/test_x.py")]), ["tests/test_x.py"])
+        self.assertEqual(policy.tampered(CFG, [("D", ".agent-memory/gate.json")]), ["D .agent-memory/gate.json"])
+
+    def test_budget(self):
+        self.assertTrue(policy.within_budget(CFG, "claude", 0))
+        self.assertFalse(policy.within_budget(CFG, "claude", CFG["budget"]["claude_calls_per_day"]))
+
+
+class ConfigTest(unittest.TestCase):
+    def test_backup_must_differ(self):
+        bad = copy.deepcopy(CFG)
+        bad["executor"]["backup"] = bad["executor"]["primary"]
+        with self.assertRaises(ValueError):
+            config.validate(bad)
+
+    def test_toml_override(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
+            f.write('[executor]\nbackup = "gemma4:26b-a4b"\n')
+        self.assertEqual(config.load(f.name)["executor"]["backup"], "gemma4:26b-a4b")
+
+
+class FakeOllama:
+    def __init__(self, loaded, files):
+        self._loaded, self.files, self.unloaded = dict(loaded), files, []
+
+    def loaded(self):
+        return dict(self._loaded)
+
+    def file_size(self, m):
+        return self.files[m]
+
+    def unload(self, m):
+        self.unloaded.append(m)
+        self._loaded.pop(m, None)
+
+
+class MemoryTest(unittest.TestCase):
+    def mm(self, loaded, free_gib):
+        d = Path(tempfile.mkdtemp())
+        o = FakeOllama(loaded, {"a": 20 * GIB, "b": 18 * GIB, "c": 20 * GIB})
+        return MemoryManager(d, o, reserve_gib=16, meminfo=lambda: int(free_gib * GIB)), o
+
+    def test_fits_without_eviction(self):
+        m, _ = self.mm({}, 100)
+        self.assertEqual(m.plan_evictions("a"), (True, []))
+
+    def test_evicts_only_models_orq_owns(self):
+        m, o = self.mm({"b": 25 * GIB, "x-user-model": 30 * GIB}, 40)
+        d = m._load(); d["owned"]["b"] = time.time(); m._save(d)
+        fits, evict = m.plan_evictions("a")          # need 29 GiB, free 24 -> unload b (owned), never x-user-model
+        self.assertTrue(fits)
+        self.assertEqual(evict, ["b"])
+
+    def test_queues_when_only_foreign_models_hold_memory(self):
+        m, _ = self.mm({"x-user-model": 60 * GIB}, 30)
+        self.assertEqual(m.plan_evictions("a"), (False, []))
+        with self.assertRaises(TimeoutError):
+            m.ensure("a", wait_s=0, poll_s=0)
+
+    def test_never_unloads_a_model_someone_else_loaded(self):
+        m, o = self.mm({"a": 23 * GIB}, 100)       # the user's session already has "a" loaded
+        m.ensure("a", wait_s=0)
+        m.learn("a")
+        self.assertEqual(m.release_idle(), [])
+        self.assertEqual(o.unloaded, [])
+
+    def test_releases_what_it_loaded(self):
+        m, o = self.mm({}, 100)
+        m.ensure("a", wait_s=0)
+        o._loaded["a"] = 23 * GIB                  # Ollama loaded it for orq's round
+        self.assertEqual(m.release_idle(), ["a"])
+        self.assertEqual(m._load()["owned"], {})
+
+    def test_learns_real_size(self):
+        m, o = self.mm({"a": 23 * GIB}, 100)
+        m.learn("a")
+        self.assertEqual(m.need("a"), 23 * GIB)
+
+    def test_slots_limit_parallel_rounds(self):
+        m, _ = self.mm({}, 100)
+        m.max_parallel = 1
+        with m.slot() as s:
+            self.assertEqual(s, 0)
+            with self.assertRaises(TimeoutError):
+                with m.slot(wait_s=0):
+                    pass
+
+
+class SupervisorTest(unittest.TestCase):
+    def test_repeat_loop(self):
+        d = LoopDetector(repeat=3, idle_s=999)
+        self.assertIsNone(d.check(["gate:{}", "gate:{}"], "h1"))
+        self.assertIn("loop", d.check(["edit:{}", "gate:{}", "gate:{}", "gate:{}"], "h1"))
+
+    def test_idle_after_change(self):
+        d = LoopDetector(repeat=3, idle_s=0)
+        d.check([], "h1")
+        d.check([], "h2")            # a change happened
+        time.sleep(0.01)
+        self.assertIn("idle", d.check(["a", "b"], "h2"))
+
+    def test_tool_call_signatures(self):
+        msgs = [{"content": [{"type": "text", "text": "x"},
+                             {"type": "tool", "name": "shell", "state": {"input": {"command": "ls"}}}]}]
+        self.assertEqual(tool_calls(msgs), ['shell:{"command": "ls"}'])
+
+
+class ProcTest(unittest.TestCase):
+    def test_timeout_kills_the_whole_group(self):
+        r = proc.run(["bash", "-c", "sleep 300 & sleep 300; true"], timeout=1)
+        self.assertEqual(r.status, "timeout")
+        self.assertFalse(r.group_left)
+
+    def test_normal_exit(self):
+        r = proc.run(["bash", "-c", "echo hi"], timeout=10)
+        self.assertTrue(r.ok)
+        self.assertIn("hi", r.output)
+
+
+class VerifyTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = git_repo({"m.py": "def f():\n    return 1\n",
+                              "tests/test_m.py": "import unittest\nfrom m import f\n"
+                                                 "class T(unittest.TestCase):\n    def test(self): self.assertEqual(f(), 1)\n"})
+        self.acc = Path(tempfile.mkdtemp()) / "acc"
+        (self.acc / "tests").mkdir(parents=True)
+        (self.acc / "tests/test_hidden_m.py").write_text(
+            "import unittest\nfrom m import f\nclass H(unittest.TestCase):\n    def test(self): self.assertEqual(f() + 1, 3)\n")
+        self.cmd = "python3 -m unittest discover -s tests -p 'test_hidden*.py'"
+
+    def test_gate(self):
+        sb = sandbox.available()
+        self.assertTrue(verify.gate(self.repo, ["python3 -m unittest discover -s tests"], sandboxed=sb).ok)
+        self.assertFalse(verify.gate(self.repo, ["false"], sandboxed=sb).ok)
+
+    def test_acceptance_must_fail_on_base_and_never_enters_worktree(self):
+        sb = sandbox.available()
+        self.assertTrue(verify.acceptance_fails_on_base(self.repo, "HEAD", self.acc, self.cmd, sandboxed=sb).ok)
+        (self.repo / "m.py").write_text("def f():\n    return 2\n")
+        self.assertTrue(verify.acceptance(self.repo, self.acc, self.cmd, sandboxed=sb).ok)
+        self.assertFalse((self.repo / "tests/test_hidden_m.py").exists())
+
+    def test_git_works_inside_the_sandbox_in_an_orq_clone(self):
+        if not sandbox.available():
+            self.skipTest("bwrap not installed")
+        from orq.engine import Engine
+        clone = Path(tempfile.mkdtemp()) / "clone"
+        Engine.workspace(Engine.__new__(Engine), self.repo, clone, "HEAD", "orq/t/x")
+        r = verify.gate(clone, ["git status --short && git log --oneline -1", "git remote | wc -l | grep -qx 0"],
+                        sandboxed=True)
+        self.assertTrue(r.ok, r.output)
+
+    def test_sandbox_has_no_network_and_no_home(self):
+        if not sandbox.available():
+            self.skipTest("bwrap not installed")
+        r = verify.gate(self.repo, [f"ls {Path.home()}/AI_PROJECTS"], sandboxed=True)
+        self.assertFalse(r.ok)
+
+    def test_diff_stats(self):
+        (self.repo / "m.py").write_text("def f():\n    return 2\n")
+        (self.repo / "new.py").write_text("x = 1\n")
+        lines, pairs, patch = verify.diff_stats(self.repo, "HEAD")
+        self.assertEqual(dict((p, s) for s, p in pairs), {"m.py": "M", "new.py": "A"})
+        self.assertEqual(lines, 3)
+
+
+class PlanTest(unittest.TestCase):
+    def test_acceptance_inside_repo_is_rejected(self):
+        repo = git_repo({"a.py": ""})
+        (repo / "hidden").mkdir()
+        p = repo.parent / f"{repo.name}-plan.json"
+        p.write_text(json.dumps({"tasks": [{"id": "t1", "goal": "g", "gate": ["true"],
+                                            "acceptance": {"dir": str(repo / "hidden"), "command": "true"}}]}))
+        with self.assertRaises(ValueError):
+            plan.load(p, repo)
+
+    def test_valid_plan(self):
+        repo = git_repo({"a.py": ""})
+        p = repo.parent / f"{repo.name}-plan.json"
+        p.write_text(json.dumps({"title": "x", "tasks": [{"id": "t1", "goal": "do it", "gate": ["true"]}]}))
+        self.assertEqual(plan.load(p, repo).tasks[0].id, "t1")
+
+
+class CloudParseTest(unittest.TestCase):
+    def test_agy_errors_are_reported(self):
+        from orq import cloud
+        q = cloud._parse(json.dumps({"status": "ERROR", "error": "Individual quota reached. Resets in 1h."}), 1)
+        self.assertFalse(q.ok); self.assertTrue(cloud.unavailable(q.error))
+        d = cloud._parse(json.dumps({"status": "SUCCESS", "response": "", "json_schema": {},
+                                     "denied_actions": [{"action": "command", "display_name": "Bash"}]}), 1)
+        self.assertFalse(d.ok); self.assertIn("Bash", d.error)
+        ok = cloud._parse(json.dumps({"status": "SUCCESS", "json_schema": {}, "structured_output": {"verdict": "APPROVE"}}), 1)
+        self.assertTrue(ok.ok); self.assertEqual(ok.data["verdict"], "APPROVE")
+
+
+class CliTest(unittest.TestCase):
+    def test_worker_command_parses_with_a_config_file(self):
+        """Regression (2026-12-01): --config was placed after the subcommand and the worker died at start."""
+        from orq import cli
+        cmd = cli.worker_cmd("r1", "/x/c.toml")
+        args = cmd[cmd.index("orq") + 1:]
+        ns = __import__("argparse").Namespace
+        self.assertEqual(args, ["--config", "/x/c.toml", "_worker", "r1"])
+        self.assertEqual(cli.worker_cmd("r1", None)[-2:], ["_worker", "r1"])
+
+
+class McpTest(unittest.TestCase):
+    def test_protocol(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["paths"]["state"] = tempfile.mkdtemp()
+        init = mcp.handle(cfg, None, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(init["result"]["serverInfo"]["name"], "orq")
+        self.assertIsNone(mcp.handle(cfg, None, {"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        names = [t["name"] for t in mcp.handle(cfg, None, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]]
+        self.assertIn("orq_run_start", names)
+        st = mcp.handle(cfg, None, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                    "params": {"name": "orq_status", "arguments": {}}})
+        self.assertEqual(json.loads(st["result"]["content"][0]["text"]), {"runs": []})
+        bad = mcp.handle(cfg, None, {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                                     "params": {"name": "orq_run_start", "arguments": {"plan": "rel.json", "repo": "."}}})
+        self.assertTrue(bad["result"]["isError"])
+
+
+if __name__ == "__main__":
+    unittest.main()

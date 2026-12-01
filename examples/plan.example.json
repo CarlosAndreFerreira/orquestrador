@@ -1,0 +1,21 @@
+{
+  "title": "Example: fix one-cent rounding",
+  "base": "HEAD",
+  "tasks": [
+    {
+      "id": "rounding",
+      "goal": "Customers see invoices one cent off: 2.675 shows as 2.67 and must be 2.68. Fix the money rounding so that it follows docs/SPEC.md.",
+      "criteria": [
+        "round_price uses half-up rounding on the decimal value as written",
+        "line totals and tax are exact to the cent",
+        "an empty invoice totals 0.0"
+      ],
+      "gate": ["python3 -m unittest discover -s tests"],
+      "files": ["shop/pricing.py", "shop/tax.py", "shop/invoice.py"],
+      "acceptance": {
+        "dir": "acceptance",
+        "command": "python3 -m unittest discover -s tests -p 'test_hidden*.py'"
+      }
+    }
+  ]
+}
