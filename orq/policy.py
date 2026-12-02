@@ -69,7 +69,15 @@ def within_budget(cfg: dict, agent: str, used_today: int) -> bool:
 
 
 def _protected(cfg: dict, path: str) -> bool:
-    return any(path.startswith(p) or path.endswith(p) for p in cfg["review"]["protected"])
+    """A protected entry matches whole path components at any depth: "tests/" protects tests/x.py and
+    pkg/tests/x.py (not latest/x.py); "gate.json" protects gate.json and .agent-memory/gate.json (not mygate.json).
+    An entry without a trailing slash also protects a directory of that name."""
+    p = "/" + path
+    for entry in cfg["review"]["protected"]:
+        e = entry.strip("/")
+        if e and (f"/{e}/" in p or (not entry.endswith("/") and p.endswith(f"/{e}"))):
+            return True
+    return False
 
 
 def tampered(cfg: dict, name_status: list[tuple[str, str]]) -> list[str]:

@@ -64,6 +64,18 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy.modified_protected(CFG, [("T", "tests/test_x.py")]), ["tests/test_x.py"])
         self.assertEqual(policy.tampered(CFG, [("D", ".agent-memory/gate.json")]), ["D .agent-memory/gate.json"])
 
+    def test_protected_paths_match_at_any_depth(self):
+        nested = [("D", "pkg/tests/test_a.py"), ("D", "services/api/test/test_b.py"), ("D", "sub/gate.json")]
+        self.assertEqual(policy.tampered(CFG, nested), [f"D {p}" for _, p in nested])
+        self.assertEqual(policy.modified_protected(CFG, [("M", "pkg/tests/test_a.py")]), ["pkg/tests/test_a.py"])
+        # whole components only
+        for p in ("latest/x.py", "src/contests/x.py", "mygate.json", "tests.py", "src/test_utils.py"):
+            self.assertEqual(policy.tampered(CFG, [("D", p)]), [], p)
+        # an entry without a trailing slash protects a file or a directory of that name
+        cfg = {**CFG, "review": {**CFG["review"], "protected": ["spec"]}}
+        self.assertEqual(policy.tampered(cfg, [("D", "spec/a.py"), ("D", "lib/spec"), ("D", "specs/a.py")]),
+                         ["D spec/a.py", "D lib/spec"])
+
     def test_budget(self):
         self.assertTrue(policy.within_budget(CFG, "claude", 0))
         self.assertFalse(policy.within_budget(CFG, "claude", CFG["budget"]["claude_calls_per_day"]))
@@ -231,6 +243,14 @@ class VerifyTest(unittest.TestCase):
         _lines, pairs, _patch = verify.diff_stats(self.repo, "HEAD")
         self.assertEqual(sorted(pairs), [("A", "old_test_m.py"), ("D", "tests/test_m.py")])
         self.assertEqual(policy.tampered(CFG, pairs), ["D tests/test_m.py"])
+
+    def test_deleting_nested_or_non_ascii_tests_is_tampering(self):
+        repo = git_repo({"pkg/m.py": "", "pkg/tests/test_a.py": "", "tests/test_ação.py": "", "tests/te st.py": ""})
+        for f in ("pkg/tests/test_a.py", "tests/test_ação.py", "tests/te st.py"):
+            (repo / f).unlink()
+        _lines, pairs, _patch = verify.diff_stats(repo, "HEAD")
+        self.assertEqual(sorted(policy.tampered(CFG, pairs)),
+                         ["D pkg/tests/test_a.py", "D tests/te st.py", "D tests/test_ação.py"])
 
     def test_moving_a_file_into_tests_is_not_tampering(self):
         (self.repo / "m.py").rename(self.repo / "tests/helper_m.py")
