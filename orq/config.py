@@ -49,8 +49,10 @@ DEFAULTS: dict = {
                        "requirements", "package.json", "pyproject.toml", "setup.py", "Cargo.toml", "go.mod"],
         "protected": ["tests/", "test/", "gate.json"],   # existing files here must not change
     },
+    # Family = the company that trained the model: agy runs Google models, so it must never review gemma's work.
     "families": {
-        "kat-coder": "qwen", "qwen": "qwen", "gemma": "gemma", "claude": "anthropic", "agy": "google",
+        "kat-coder": "qwen", "qwen": "qwen", "gemma": "google", "gemini": "google", "claude": "anthropic",
+        "agy": "google",
         "anthropic/": "anthropic", "openai/": "openai", "google/": "google",
     },
     # OpenRouter is paid per token, so it gets the tightest daily limit.

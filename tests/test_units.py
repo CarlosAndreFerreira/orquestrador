@@ -41,8 +41,14 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy.reviewer(CFG, "kat-coder:35b"), "agy")
         self.assertEqual(policy.reviewer(CFG, "claude"), "agy")
         self.assertEqual(policy.reviewer(CFG, "agy"), "claude")
-        self.assertEqual(policy.family(CFG, "gemma4:26b-a4b"), "gemma")
+        self.assertEqual(policy.family(CFG, "gemma4:26b-a4b"), "google")
+        self.assertEqual(policy.family(CFG, "gemma4:26b-a4b"), policy.family(CFG, "agy"))
         self.assertEqual(policy.family(CFG, "qwen3.6:35b-a3b"), "qwen")
+
+    def test_gemma_is_never_reviewed_by_agy(self):
+        # gemma and the models behind agy are both Google's: the backup's patches go to Claude only.
+        self.assertEqual(policy.reviewers(CFG, "gemma4:26b-a4b"), ["claude"])
+        self.assertEqual(policy.reviewers(CFG, CFG["executor"]["backup"]), ["claude"])
 
     def test_risk_and_review(self):
         self.assertEqual(policy.risk(CFG, 10, ["src/app.py"]), "low")

@@ -96,7 +96,7 @@ class EngineTest(unittest.TestCase):
         res, calls, st, repo = self.run_with(beh)
         self.assertEqual(res["t1"], "passed")
         primary, backup = config.DEFAULTS["executor"]["primary"], config.DEFAULTS["executor"]["backup"]
-        self.assertEqual([c[0] for c in calls], [primary, primary, "advisor:agy", primary, backup, "review:agy"])
+        self.assertEqual([c[0] for c in calls], [primary, primary, "advisor:agy", primary, backup, "review:claude"])
         self.assertTrue(calls[3][1], "the round after the advisor must carry the hint")
         t = st.tasks("r1")[0]
         self.assertEqual((t["author"], t["detail"]["review"]), (backup, "approved"))
@@ -168,6 +168,36 @@ class EngineTest(unittest.TestCase):
         d = st.tasks("r1")[0]["detail"]
         self.assertEqual(d["review"], "approved")
         self.assertTrue(any("quota" in x for x in d["reasons"]))
+
+    def test_gemma_patch_waits_for_a_person_when_claude_is_down(self):
+        # gemma is Google's, like agy: with Claude unavailable there is no reviewer of another family.
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        reviewers = []
+        def fake_local(run_id, task, wt, model, prompt, n):
+            val = 2 if model == cfg["executor"]["backup"] else 3
+            (wt / "m.py").write_text(f"def f():\n    return {val}\n")
+            return "exit:0", True
+        def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True):
+            if schema is cloud.HINT_SCHEMA:
+                return CloudResult(True, {"hint": "return 2", "restart": False}, "", 1.0)
+            reviewers.append(agent)
+            if agent == "claude":
+                return CloudResult(False, None, "", 1.0, error="Claude usage limit reached; rate limit")
+            return CloudResult(True, {"verdict": "APPROVE", "reasons": [], "probe": None}, "", 1.0)
+        eng.local_round = fake_local
+        orig = cloud.ask_json
+        cloud.ask_json = fake_ask
+        try:
+            st.add_run("r1", str(pf), str(repo))
+            res = eng.run("r1", plan_mod.load(pf, repo), repo)
+        finally:
+            cloud.ask_json = orig
+        self.assertEqual(st.tasks("r1")[0]["author"], cfg["executor"]["backup"])
+        self.assertNotIn("agy", reviewers)
+        self.assertEqual(res["t1"], "needs_human")
 
     def test_advisor_chain_agy_then_claude_then_openrouter(self):
         tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
