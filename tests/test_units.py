@@ -55,6 +55,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy.tampered(CFG, [("A", "tests/test_new.py"), ("M", "src/x.py")]), [])
         self.assertEqual(policy.tampered(CFG, [("M", "tests/test_x.py")]), [])          # judged by running it
         self.assertEqual(policy.modified_protected(CFG, [("M", "tests/test_x.py")]), ["tests/test_x.py"])
+        self.assertEqual(policy.modified_protected(CFG, [("T", "tests/test_x.py")]), ["tests/test_x.py"])
         self.assertEqual(policy.tampered(CFG, [("D", ".agent-memory/gate.json")]), ["D .agent-memory/gate.json"])
 
     def test_budget(self):
@@ -218,6 +219,17 @@ class VerifyTest(unittest.TestCase):
         lines, pairs, patch = verify.diff_stats(self.repo, "HEAD")
         self.assertEqual(dict((p, s) for s, p in pairs), {"m.py": "M", "new.py": "A"})
         self.assertEqual(lines, 3)
+
+    def test_renaming_a_test_away_is_tampering(self):
+        (self.repo / "tests/test_m.py").rename(self.repo / "old_test_m.py")
+        _lines, pairs, _patch = verify.diff_stats(self.repo, "HEAD")
+        self.assertEqual(sorted(pairs), [("A", "old_test_m.py"), ("D", "tests/test_m.py")])
+        self.assertEqual(policy.tampered(CFG, pairs), ["D tests/test_m.py"])
+
+    def test_moving_a_file_into_tests_is_not_tampering(self):
+        (self.repo / "m.py").rename(self.repo / "tests/helper_m.py")
+        _lines, pairs, _patch = verify.diff_stats(self.repo, "HEAD")
+        self.assertEqual(policy.tampered(CFG, pairs), [])
 
 
 class PlanTest(unittest.TestCase):

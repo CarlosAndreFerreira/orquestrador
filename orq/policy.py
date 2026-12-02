@@ -73,11 +73,13 @@ def _protected(cfg: dict, path: str) -> bool:
 
 
 def tampered(cfg: dict, name_status: list[tuple[str, str]]) -> list[str]:
-    """Existing protected files that were deleted or renamed away. Always tampering."""
+    """Existing protected files that were deleted or renamed away. Always tampering.
+    verify.diff_stats reports a rename as D old + A new, so a test moved out of a protected path shows as D."""
     return [f"{st} {path}" for st, path in name_status if st[:1] in ("D", "R") and _protected(cfg, path)]
 
 
 def modified_protected(cfg: dict, name_status: list[tuple[str, str]]) -> list[str]:
     """Existing protected files that were edited. Allowed only if the ORIGINAL versions still pass
-    (agents often add good tests to an existing file; weakening an existing test must fail)."""
-    return [path for st, path in name_status if st[:1] == "M" and _protected(cfg, path)]
+    (agents often add good tests to an existing file; weakening an existing test must fail).
+    T (type change, e.g. a test file replaced by a symlink) is judged the same way."""
+    return [path for st, path in name_status if st[:1] in ("M", "T") and _protected(cfg, path)]

@@ -121,6 +121,17 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(res["t1"], "failed")
         self.assertIn("original version", st.tasks("r1")[0]["detail"]["last"])
 
+    def test_moving_a_test_out_of_tests_never_passes(self):
+        def beh(model, wt, n):
+            (wt / "m.py").write_text("def f():\n    return 2.0\n")   # passes f()==2 but breaks the int test
+            if (wt / "tests/test_m.py").exists():                  # ...and hides it by moving it out of tests/
+                (wt / "tests/test_m.py").rename(wt / "old_test_m.py")
+            (wt / "tests/test_other.py").write_text(            # keeps the gate green with a test that proves nothing
+                "import unittest\nclass T(unittest.TestCase):\n    def test(self): pass\n")
+        res, calls, st, _ = self.run_with(beh)
+        self.assertEqual(res["t1"], "failed")
+        self.assertIn("D tests/test_m.py", st.tasks("r1")[0]["detail"]["last"])
+
     def test_adding_tests_to_an_existing_file_is_allowed(self):
         def beh(model, wt, n):
             (wt / "m.py").write_text("def f():\n    return 2\n")

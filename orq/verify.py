@@ -85,10 +85,15 @@ def original_tests_pass(worktree: Path, base: str, files: list[str], commands: l
 
 
 def diff_stats(worktree: Path, base: str) -> tuple[int, list[tuple[str, str]], str]:
-    """(changed lines, [(status, path)], patch) of the worktree against base, including untracked files."""
+    """(changed lines, [(status, path)], patch) of the worktree against base, including untracked files.
+
+    The name-status list uses --no-renames: a rename shows as D old + A new. With rename detection, git reports
+    only the new path, so moving tests/test_x.py out of tests/ would not look like a change to a protected file.
+    """
     g = ["git", "-C", str(worktree)]
     subprocess.run(g + ["add", "-A"], capture_output=True)
-    ns = subprocess.run(g + ["diff", "--cached", "--name-status", base], capture_output=True, text=True).stdout
+    ns = subprocess.run(g + ["diff", "--cached", "--no-renames", "--name-status", base],
+                        capture_output=True, text=True).stdout
     num = subprocess.run(g + ["diff", "--cached", "--numstat", base], capture_output=True, text=True).stdout
     patch = subprocess.run(g + ["diff", "--cached", base], capture_output=True, text=True).stdout
     lines = sum(int(a) + int(b) for a, b, *_ in (l.split("\t") for l in num.splitlines()) if a.isdigit() and b.isdigit())
