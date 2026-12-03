@@ -1,0 +1,123 @@
+"""Supervised stream-json runs for cloud executors, with a fake CLI (no real model is called)."""
+import json
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from orq import cloud, stream  # noqa: E402
+from orq.opencode import LoopDetector  # noqa: E402
+
+FAKE = Path(__file__).resolve().parent / "fixtures" / "fake_agent.py"
+
+
+def alive(pid: int) -> bool:
+    """True if the process exists and is not a zombie."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
+class NormalizeTest(unittest.TestCase):
+    def test_claude_tool_use(self):
+        ev = {"type": "assistant", "message": {"content": [
+            {"type": "thinking", "thinking": ""},
+            {"type": "tool_use", "name": "Bash", "input": {"command": "pytest -q"}}]}}
+        self.assertEqual(stream.tool_signatures(ev), ['Bash:{"command": "pytest -q"}'])
+
+    def test_agy_counts_each_call_once(self):
+        su = {"step_type": "tool", "tool_name": "run_command", "tool_info": {"parameters": {"CommandLine": "ls"}}}
+        self.assertEqual(stream.tool_signatures({"event": "step_update", "step_update": {**su, "state": "ACTIVE"}}),
+                         ['run_command:{"CommandLine": "ls"}'])
+        self.assertEqual(stream.tool_signatures({"event": "step_update", "step_update": {**su, "state": "DONE"}}), [])
+        self.assertEqual(stream.tool_signatures({"event": "step_update", "step_update": {
+            "step_type": "agent_response", "state": "DONE"}}), [])
+
+    def test_final_result_is_flattened(self):
+        self.assertEqual(stream.final_result({"type": "result", "result": "x"})["result"], "x")
+        self.assertEqual(stream.final_result({"event": "result", "result": {"status": "SUCCESS"}}),
+                         {"status": "SUCCESS"})
+        self.assertIsNone(stream.final_result({"type": "assistant"}))
+
+    def test_parse_reads_an_agy_stream_result_line(self):
+        line = json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "ok",
+                                                           "usage": {"input_tokens": 4, "output_tokens": 2}}})
+        r = cloud._parse("noise\n" + line, 1.0)
+        self.assertTrue(r.ok)
+        self.assertEqual((r.text, r.tokens_in, r.tokens_out), ("ok", 4, 2))
+
+
+class SupervisedRunTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="orq-s-"))
+        self.ws = self.tmp / "ws"
+        self.ws.mkdir()
+        (self.ws / "a.txt").write_text("hello\n")
+
+    def run_fake(self, mode, **kw):
+        kw.setdefault("timeout", 30)
+        return stream.run_supervised([sys.executable, str(FAKE), mode, str(self.ws)], self.ws, self.ws,
+                                     self.tmp / "run.ndjson", detector=LoopDetector(3, 240), poll_s=0.2,
+                                     quiet_for=0.5, quiet_max=5, **kw)
+
+    def test_normal_run_keeps_result_and_stderr_apart(self):
+        r = self.run_fake("claude-ok")
+        self.assertEqual(r.status, "exit:0")
+        self.assertEqual(r.result["result"], "DONE")
+        self.assertEqual(len(r.calls), 1)
+        self.assertIn("a warning on stderr", r.stderr)
+        self.assertTrue(r.safe)
+        self.assertEqual(len((self.tmp / "run.ndjson").read_text().splitlines()), 4)   # raw log kept
+
+    def test_loop_is_stopped_and_the_whole_group_dies(self):
+        t0 = time.time()
+        r = self.run_fake("agy-loop")
+        self.assertTrue(r.status.startswith("stopped:loop"), r.status)
+        self.assertLess(time.time() - t0, 20)
+        self.assertTrue(r.safe)
+        self.assertFalse(alive(int((self.tmp / "child.pid").read_text())), "a child of the agent is still running")
+
+    def test_silence_is_stopped(self):
+        r = self.run_fake("stall", stall_s=1)
+        self.assertTrue(r.status.startswith("stopped:stalled"), r.status)
+        self.assertTrue(r.safe)
+
+    def test_timeout(self):
+        r = self.run_fake("stall", timeout=1, stall_s=60)
+        self.assertEqual(r.status, "timeout")
+
+
+class CloudExecuteTest(unittest.TestCase):
+    def test_execute_uses_stream_json_and_reports_a_stop(self):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-c-"))
+        wt = tmp / "wt"
+        wt.mkdir()
+        seen = {}
+        orig = stream.run_supervised
+
+        def fake(cmd, cwd, workspace, log, timeout, det, stall_s=600, env=None, poll_s=10):
+            seen.update(cmd=cmd, stall_s=stall_s, repeat=det.repeat, log=log)
+            return stream.StreamRun(status="stopped:loop: the same tool call 3 times in a row", seconds=1.0,
+                                    calls=["x"] * 3, quiet=True)
+        stream.run_supervised = fake
+        try:
+            r = cloud.execute("claude", "p", "sonnet", wt, sandboxed=False,
+                              supervisor={"loop_repeat": 3, "idle_s": 240, "stall_s": 600})
+            a = cloud.execute("agy", "p", "", wt, sandboxed=False, supervisor={"stall_s": 99})
+        finally:
+            stream.run_supervised = orig
+        self.assertFalse(r.ok)
+        self.assertTrue(r.error.startswith("stopped:loop"))
+        self.assertEqual((r.calls, r.safe), (3, True))
+        self.assertIn("stream-json", seen["cmd"])
+        self.assertEqual(seen["stall_s"], 99)
+        self.assertEqual(seen["log"].parent, tmp)          # the raw log sits next to the clone, not inside it
+        self.assertFalse(a.ok)
+
+
+if __name__ == "__main__":
+    unittest.main()

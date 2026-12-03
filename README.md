@@ -21,7 +21,7 @@ These rules come from measurements on this machine on 2026-12-01 (`~/AI_PROJECTS
 |---|---|
 | The visible test gate was green in 20 of 20 runs, and the code was wrong in 16. | A task passes only when **hidden acceptance tests** also pass. They are written before the work, kept outside the repository, and must fail on the base commit. |
 | A timeout killed the agent client, but its server kept editing the workspace. A background service later resumed old sessions. | Each round runs in **its own process group** against a **private OpenCode server**. After each round, orq kills the group, interrupts the session through the API, and waits until nothing changes. |
-| A local model called the gate again and again after it had passed. | A **supervisor** stops a round on a repeated tool call or when the agent is idle. |
+| A local model called the gate again and again after it had passed. | A **supervisor** stops a round on a repeated tool call or when the agent is idle. Cloud rungs (Claude, agy) run with `stream-json`, so the same rules apply to them, plus a stop when the CLI sends no event for `stall_s` seconds. The raw events of each cloud round are kept next to the task clone (`*.ndjson`). |
 | A Claude sub-call with the user's MCP servers loaded used ~110k tokens. Without them it used ~6k. | Advisor calls run with **no MCP servers and no tools** (~6k tokens). Reviewer calls have no MCP servers but need read-only tools (~67k tokens measured), so review runs only on risky or escalated tasks, within a daily budget. |
 | Text-only reviewers reject fewer than half of the wrong patches. | Review is a **second line, not the first**. A SUSPECT verdict must come with a probe command. orq runs the probe, and only a probe that fails rejects the patch. |
 

@@ -54,7 +54,7 @@ class EngineTest(unittest.TestCase):
         import orq.proc as p
         p.run = self._run
 
-    def run_with(self, local_behaviour, review="APPROVE"):
+    def run_with(self, local_behaviour, review="APPROVE", cloud_safe=True):
         tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
         repo, pf, cfg = setup(tmp)
         st = State(tmp / "state" / "orq.db")
@@ -74,10 +74,11 @@ class EngineTest(unittest.TestCase):
             calls.append(("review:" + agent, False))
             return CloudResult(True, {"verdict": review, "reasons": ["ok"], "probe": "false" if review == "SUSPECT" else None}, "", 1.0)
 
-        def fake_execute(agent, prompt, model, wt, sandboxed=True):
+        def fake_execute(agent, prompt, model, wt, sandboxed=True, supervisor=None):
             calls.append(("cloud:" + agent, False))
+            self.assertEqual(supervisor, cfg["supervisor"])         # the loop/idle rules reach the cloud rung
             local_behaviour("cloud", wt, len(calls))
-            return CloudResult(True, None, "", 1.0)
+            return CloudResult(True, None, "", 1.0, safe=cloud_safe)
 
         eng.local_round = fake_local
         orig = (cloud.ask_json, cloud.execute)
@@ -341,6 +342,13 @@ class EngineTest(unittest.TestCase):
         eng.local_round = lambda *a: ("timeout", False)
         st.add_run("r1", str(pf), str(repo))
         eng.run("r1", plan_mod.load(pf, repo), repo)
+        self.assertEqual(st.run("r1")["status"], "crashed")
+        self.assertEqual(st.tasks("r1")[0]["status"], "unsafe_stop")
+
+    def test_cloud_round_that_does_not_stop_cleanly_aborts_the_run(self):
+        res, calls, st, _ = self.run_with(lambda m, wt, n: (wt / "m.py").write_text("def f():\n    return 3\n"),
+                                          cloud_safe=False)
+        self.assertIn("cloud:claude", [c[0] for c in calls])
         self.assertEqual(st.run("r1")["status"], "crashed")
         self.assertEqual(st.tasks("r1")[0]["status"], "unsafe_stop")
 

@@ -159,11 +159,12 @@ class Engine:
                          r.tokens.get("output", 0), r.seconds, r.status, safe=r.safe, notes=r.notes)
         return r.status, r.safe
 
-    def cloud_round(self, run_id: str, task: Task, wt: Path, step: policy.Step, prompt: str) -> str:
-        r = cloud.execute(step.agent, prompt, step.model, wt, sandboxed=self.sandboxed)
+    def cloud_round(self, run_id: str, task: Task, wt: Path, step: policy.Step, prompt: str) -> tuple[str, bool]:
+        r = cloud.execute(step.agent, prompt, step.model, wt, sandboxed=self.sandboxed,
+                          supervisor=self.cfg["supervisor"])
         self.state.event("cloud_round", run_id, task.id, step.agent, step.model, r.tokens_in, r.tokens_out,
-                         r.seconds, "ok" if r.ok else r.error)
-        return "ok" if r.ok else r.error
+                         r.seconds, "ok" if r.ok else r.error, status=r.status, calls=r.calls, safe=r.safe)
+        return ("ok" if r.ok else r.error), r.safe
 
     def advise(self, run_id: str, task: Task, wt: Path, step: policy.Step, base: str, last: str) -> dict | None:
         self.restore_harness(run_id, task, wt, base)
@@ -280,7 +281,10 @@ class Engine:
                         st.set_task(run_id, task.id, "unsafe_stop", reason="the agent did not stop cleanly")
                         raise RuntimeError(f"task {task.id}: round {n} did not stop cleanly; run aborted")
                 else:
-                    self.cloud_round(run_id, task, wt, step, prompt)
+                    _status, safe = self.cloud_round(run_id, task, wt, step, prompt)
+                    if not safe:
+                        st.set_task(run_id, task.id, "unsafe_stop", reason=f"{step.agent} did not stop cleanly")
+                        raise RuntimeError(f"task {task.id}: cloud round {n} did not stop cleanly; run aborted")
                 author = step.model if step.kind == "local" else step.agent
                 ok, stage, out = self.check(task, wt, base)
                 st.event("check", run_id, task.id, outcome=stage)

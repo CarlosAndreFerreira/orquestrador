@@ -16,7 +16,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from orq import proc, sandbox
+from orq import proc, sandbox, stream
+from orq.opencode import LoopDetector
 
 AGY = os.environ.get("ORQ_AGY", str(Path.home() / ".gemini/bin/agy"))
 NO_MCP = ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
@@ -49,6 +50,9 @@ class CloudResult:
     tokens_in: int = 0
     tokens_out: int = 0
     error: str = ""
+    status: str = ""          # streaming executors: "exit:<code>", "timeout" or "stopped:<reason>"
+    calls: int = 0            # tool calls seen in the stream
+    safe: bool = True         # streaming executors: nothing of the run can still change the worktree
 
 
 def unavailable(error: str) -> bool:
@@ -74,6 +78,10 @@ def _parse(out: str, seconds: float) -> CloudResult:
         d = json.loads(out.strip().splitlines()[-1] if out.strip() else "{}")
     except (ValueError, IndexError):
         return CloudResult(False, None, out[-2000:], seconds, error="output is not JSON")
+    return _from_summary(stream.final_result(d) or d, seconds)
+
+
+def _from_summary(d: dict, seconds: float) -> CloudResult:
     usage = d.get("usage") or {}
     data = d.get("structured_output")
     if d.get("is_error"):
@@ -106,14 +114,30 @@ def claude_json(prompt: str, schema: dict, model: str, cwd: Path, timeout: float
     return _parse(r.output, r.seconds) if r.status != "timeout" else CloudResult(False, None, "", r.seconds, error="timeout")
 
 
-def claude_execute(prompt: str, model: str, worktree: Path, timeout: float = 1200, sandboxed: bool = True) -> CloudResult:
+def _supervised(agent: str, cmd: list[str], worktree: Path, timeout: float, supervisor: dict | None,
+                env: dict | None = None) -> CloudResult:
+    """Run a cloud executor with stream-json and the same loop/idle rules as a local round (see stream.py)."""
+    sup = supervisor or {}
+    det = LoopDetector(sup.get("loop_repeat", 3), sup.get("idle_s", 240))
+    log = worktree.parent / f"{worktree.name}.{agent}-{time.strftime('%H%M%S')}.ndjson"
+    r = stream.run_supervised(cmd, worktree, worktree, log, timeout, det, stall_s=sup.get("stall_s", 600), env=env,
+                              poll_s=sup.get("poll_s", 10))
+    res = _from_summary(r.result, r.seconds) if r.result else CloudResult(
+        False, None, "", r.seconds, error=(r.stderr.strip().splitlines() or ["no result event"])[-1][:300])
+    res.status, res.calls, res.safe = r.status, len(r.calls), r.safe
+    if r.status == "timeout" or r.status.startswith("stopped:"):
+        res.ok, res.error = False, r.status
+    return res
+
+
+def claude_execute(prompt: str, model: str, worktree: Path, timeout: float = 1200, sandboxed: bool = True,
+                   supervisor: dict | None = None) -> CloudResult:
     """Claude as an executor: may edit the worktree and run commands, inside the sandbox only."""
-    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json", *NO_MCP,
+    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose", *NO_MCP,
            "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep"]
     home = Path.home()
-    r = proc.run(_wrap(cmd, rw=(worktree, home / ".claude", home / ".claude.json"), ro=(), sandboxed=sandboxed),
-                 cwd=worktree, timeout=timeout, env=_claude_env())
-    return _parse(r.output, r.seconds) if r.status != "timeout" else CloudResult(False, None, "", r.seconds, error="timeout")
+    return _supervised("claude", _wrap(cmd, rw=(worktree, home / ".claude", home / ".claude.json"), ro=(),
+                                       sandboxed=sandboxed), worktree, timeout, supervisor, env=_claude_env())
 
 
 def agy_json(prompt: str, schema: dict, cwd: Path, timeout: float = 900, sandboxed: bool = True,
@@ -128,13 +152,12 @@ def agy_json(prompt: str, schema: dict, cwd: Path, timeout: float = 900, sandbox
 
 
 def agy_execute(prompt: str, worktree: Path, timeout: float = 1200, sandboxed: bool = True,
-                model: str = "") -> CloudResult:
-    cmd = [AGY, "-p", prompt, "--mode", "accept-edits", "--output-format", "json"]
+                model: str = "", supervisor: dict | None = None) -> CloudResult:
+    cmd = [AGY, "-p", prompt, "--mode", "accept-edits", "--output-format", "stream-json"]
     cmd += ["--model", model] if model else []
     home = Path.home()
-    r = proc.run(_wrap(cmd, rw=(worktree, home / ".gemini"), ro=(), sandboxed=sandboxed),
-                 cwd=worktree, timeout=timeout)
-    return _parse(r.output, r.seconds) if r.status != "timeout" else CloudResult(False, None, "", r.seconds, error="timeout")
+    return _supervised("agy", _wrap(cmd, rw=(worktree, home / ".gemini"), ro=(), sandboxed=sandboxed), worktree,
+                       timeout, supervisor)
 
 
 OPENROUTER = "https://openrouter.ai/api/v1"
@@ -212,7 +235,8 @@ def ask_json(agent: str, prompt: str, schema: dict, model: str, cwd: Path, read_
     return agy_json(prompt, schema, cwd, sandboxed=sandboxed, model=model)
 
 
-def execute(agent: str, prompt: str, model: str, worktree: Path, sandboxed: bool = True) -> CloudResult:
+def execute(agent: str, prompt: str, model: str, worktree: Path, sandboxed: bool = True,
+            supervisor: dict | None = None) -> CloudResult:
     if agent == "claude":
-        return claude_execute(prompt, model or "sonnet", worktree, sandboxed=sandboxed)
-    return agy_execute(prompt, worktree, sandboxed=sandboxed, model=model)
+        return claude_execute(prompt, model or "sonnet", worktree, sandboxed=sandboxed, supervisor=supervisor)
+    return agy_execute(prompt, worktree, sandboxed=sandboxed, model=model, supervisor=supervisor)

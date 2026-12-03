@@ -65,7 +65,8 @@ DEFAULTS: dict = {
     # OpenRouter is paid per token, so it gets the tightest daily limit.
     "budget": {"claude_calls_per_day": 20, "agy_calls_per_day": 30, "openrouter_calls_per_day": 10},
     "memory": {"reserve_gib": 16, "max_parallel": 2, "release_after_run": True, "wait_s": 1800},
-    "supervisor": {"loop_repeat": 3, "idle_s": 240},
+    # stall_s: cloud executors only (stream-json): stop when the CLI sends no event for this long.
+    "supervisor": {"loop_repeat": 3, "idle_s": 240, "stall_s": 600},
     # ro/rw: extra paths visible in the sandbox (toolchains, a shared build cache). env: extra variables.
     "sandbox": {"enabled": True, "ro": [], "rw": [], "env": {}},
     # Which AQP skill the prompt asks for at each stage (skills are installed in the repo or user profile).
