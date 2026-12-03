@@ -96,6 +96,10 @@ def claude_json(prompt: str, schema: dict, model: str, cwd: Path, timeout: float
     cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json", "--json-schema", json.dumps(schema),
            *NO_MCP]
     cmd += ["--permission-mode", "plan"] if read_only_tools else ["--tools", ""]
+    # Advisors and reviewers get all context in the prompt, so they need no customization. --safe-mode skips
+    # CLAUDE.md, skills, plugins and hooks: project hooks otherwise run even in -p (checked 2026-12-03), and this
+    # process can write to ~/.claude.
+    cmd += ["--safe-mode"]
     home = Path.home()
     r = proc.run(_wrap(cmd, rw=(home / ".claude", home / ".claude.json"), ro=(cwd,), sandboxed=sandboxed),
                  cwd=cwd, timeout=timeout, env=_claude_env())

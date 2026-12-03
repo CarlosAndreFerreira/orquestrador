@@ -49,6 +49,9 @@ fresh = true
 when = "high_risk"             # always | high_risk | never   (escalated tasks count as high risk)
 max_lines = 300
 protected = ["tests/", "test/", "gate.json"]
+# Agent configuration an executor may never add, edit or delete (it is put back before the next agent runs).
+# harness_paths = [".claude/", "CLAUDE.md", "CLAUDE.local.md", ".agents/", "AGENTS.md", "GEMINI.md", ".gemini/",
+#                  "opencode.json", "opencode.jsonc", ".opencode/", ".codex/", ".mcp.json", ".cursor/", ".cursorrules"]
 
 [budget]                       # cloud calls per day (advisor + cloud rounds + reviews)
 claude_calls_per_day = 20

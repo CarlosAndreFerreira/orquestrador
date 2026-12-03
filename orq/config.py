@@ -48,6 +48,13 @@ DEFAULTS: dict = {
         "risk_paths": ["auth", "security", "crypto", "migration", ".github/workflows", "Dockerfile",
                        "requirements", "package.json", "pyproject.toml", "setup.py", "Cargo.toml", "go.mod"],
         "protected": ["tests/", "test/", "gate.json"],   # existing files here must not change
+        # Agent configuration that Claude Code, Antigravity, OpenCode and Codex load from the working directory.
+        # An executor must not create, edit or delete any of it: the next agent in the same clone (advisor,
+        # reviewer, cloud rung) would read it as project instructions, and Claude runs project hooks even in -p.
+        # A directory entry ends with "/"; a file entry matches that file name in any directory.
+        "harness_paths": [".claude/", "CLAUDE.md", "CLAUDE.local.md", ".agents/", "AGENTS.md", "GEMINI.md",
+                          ".gemini/", "opencode.json", "opencode.jsonc", ".opencode/", ".codex/", ".mcp.json",
+                          ".cursor/", ".cursorrules"],
     },
     # Family = the company that trained the model: agy runs Google models, so it must never review gemma's work.
     "families": {

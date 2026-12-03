@@ -118,6 +118,12 @@ execução é um processo independente, por isso continua quando a sessão do Cl
 - **O orq não guarda segredos.** Cada servidor OpenCode privado recebe uma password aleatória, guardada
   com permissões 0600. Os CLIs da cloud usam os seus próprios logins.
 - **Comandos escritos por modelos** (as sondas do revisor) correm só numa cópia do worktree, no sandbox.
+- **Os executores não podem mexer na configuração dos agentes.** Criar, editar ou apagar `CLAUDE.md`,
+  `AGENTS.md`, `GEMINI.md`, `.claude/`, `.agents/`, `.gemini/`, `opencode.json`, `.opencode/`, `.codex/` ou
+  `.mcp.json` (`review.harness_paths`) conta como violação. Antes de cada chamada a um agente, o orq repõe
+  estes ficheiros como estavam no commit base. Assim, o conselheiro, o revisor e o degrau seguinte nunca
+  carregam instruções ou hooks escritos por um executor. Os conselheiros e revisores Claude correm também
+  com `--safe-mode`, porque o Claude corre os hooks do projeto mesmo em `-p` (verificado a 2026-12-03).
 - **Nada chega aos teus branches** sem ti: o orq só faz commits em branches `orq/...`.
 - **Sem dependências** além da biblioteca padrão do Python, por isso não há superfície de cadeia de
   fornecimento.

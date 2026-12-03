@@ -90,8 +90,29 @@ class Engine:
         self.git(wt, "reset", "--hard", base)
         self.git(wt, "clean", "-fdx", "-e", ".agent-memory")
 
+    def restore_harness(self, run_id: str, task: Task, wt: Path, base: str) -> list[str]:
+        """Put agent configuration back to the base commit (added files removed) before any agent runs in this
+        clone. An executor could otherwise leave CLAUDE.md / AGENTS.md / .claude/settings.json for the advisor,
+        the reviewer or the next rung, which load them as project instructions (and Claude runs project hooks).
+        The change still counts as tampering in check(); this only keeps it from reaching the next agent."""
+        _l, pairs, _p = verify.diff_stats(wt, base)
+        changed = [(st, path) for st, path in pairs if policy.harness_path(self.cfg, path)]
+        for st, path in changed:
+            if st.startswith("A"):
+                self.git(wt, "rm", "-q", "-f", "--", path)
+            else:
+                self.git(wt, "checkout", base, "--", path)
+        if changed:
+            self.state.event("harness_restored", run_id, task.id, outcome=",".join(p for _, p in changed)[:500])
+        return [p for _, p in changed]
+
     # ---------------------------------------------------------------- one check of the current worktree
     def check(self, task: Task, wt: Path, base: str) -> tuple[bool, str, str]:
+        _lines, pairs, _patch = verify.diff_stats(wt, base)
+        harness = policy.harness_changed(self.cfg, pairs)
+        if harness:
+            return False, "tampering", ("Agent configuration files were changed (not allowed; they were put back): "
+                                        + ", ".join(harness) + ". Change only the code the task needs.")
         g = verify.gate(wt, task.gate, sandboxed=self.sandboxed)
         if not g.ok:
             return False, "gate", g.output
@@ -137,6 +158,7 @@ class Engine:
         return "ok" if r.ok else r.error
 
     def advise(self, run_id: str, task: Task, wt: Path, step: policy.Step, base: str, last: str) -> dict | None:
+        self.restore_harness(run_id, task, wt, base)
         _l, _p, patch = verify.diff_stats(wt, base)
         prompt = (f"A local coding model is stuck on this task. Give it short, concrete advice. Do NOT run shell "
                   f"commands: everything you need is below.\n\n"
@@ -171,6 +193,7 @@ class Engine:
 
     # ---------------------------------------------------------------- review (the police)
     def review(self, run_id: str, task: Task, wt: Path, base: str, author: str) -> tuple[str, list[str]]:
+        self.restore_harness(run_id, task, wt, base)     # check() already refused such changes; defence in depth
         _l, _p, patch = verify.diff_stats(wt, base)
         # Reviewers run read-only: a reviewer that tries a shell command is blocked and agy then ends with no
         # verdict (seen 2026-12-01). orq already ran the gate and the hidden tests; the diff is in the prompt.
@@ -241,6 +264,7 @@ class Engine:
             escalated = escalated or i > 0
             for _ in range(step.rounds):
                 n += 1
+                self.restore_harness(run_id, task, wt, base)
                 prompt = exec_prompt(task, skill, history, hint if step.with_hint else None)
                 if step.kind == "local":
                     status, safe = self.local_round(run_id, task, wt, step.model, prompt, n)

@@ -113,6 +113,12 @@ detached process, so it continues when the Claude session ends.
 - **No secrets in orq.** Each private OpenCode server gets a random password, stored with mode 0600. The
   cloud CLIs use their own logins.
 - **Model-written commands** (reviewer probes) run only on a copy of the worktree, in the sandbox.
+- **Agent configuration is off limits to executors.** Creating, editing or deleting `CLAUDE.md`, `AGENTS.md`,
+  `GEMINI.md`, `.claude/`, `.agents/`, `.gemini/`, `opencode.json`, `.opencode/`, `.codex/` or `.mcp.json`
+  (`review.harness_paths`) counts as tampering. Before every agent call orq puts these files back to the base
+  commit, so the advisor, the reviewer and the next rung never load instructions or hooks that an executor
+  wrote. Claude advisors and reviewers also run with `--safe-mode`: Claude runs project hooks even in `-p`
+  (checked 2026-12-03).
 - **Nothing reaches your branches** without you: orq commits only to `orq/...` branches.
 - **No dependencies** outside the Python standard library, so there is no supply-chain surface.
 - **Limit:** the sandbox protects files. It is not a network firewall, because the agents need Ollama and

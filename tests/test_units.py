@@ -76,6 +76,15 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy.tampered(cfg, [("D", "spec/a.py"), ("D", "lib/spec"), ("D", "specs/a.py")]),
                          ["D spec/a.py", "D lib/spec"])
 
+    def test_harness_paths(self):
+        changed = [("A", "AGENTS.md"), ("A", "pkg/CLAUDE.md"), ("M", ".claude/settings.json"),
+                   ("A", "sub/.opencode/plugin/x.js"), ("D", "GEMINI.md"), ("A", "opencode.json"),
+                   ("M", "docs/agents.md"), ("A", "AGENTS.md.bak"), ("M", "src/claude.py"), ("A", ".agent-memory/x")]
+        self.assertEqual(policy.harness_changed(CFG, changed),
+                         ["A AGENTS.md", "A pkg/CLAUDE.md", "M .claude/settings.json", "A sub/.opencode/plugin/x.js",
+                          "D GEMINI.md", "A opencode.json"])
+        self.assertEqual(policy.harness_changed({"review": {"harness_paths": []}}, changed), [])
+
     def test_budget(self):
         self.assertTrue(policy.within_budget(CFG, "claude", 0))
         self.assertFalse(policy.within_budget(CFG, "claude", CFG["budget"]["claude_calls_per_day"]))

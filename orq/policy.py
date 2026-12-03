@@ -91,3 +91,21 @@ def modified_protected(cfg: dict, name_status: list[tuple[str, str]]) -> list[st
     (agents often add good tests to an existing file; weakening an existing test must fail).
     T (type change, e.g. a test file replaced by a symlink) is judged the same way."""
     return [path for st, path in name_status if st[:1] in ("M", "T") and _protected(cfg, path)]
+
+
+def harness_path(cfg: dict, path: str) -> bool:
+    """True for agent configuration files (see review.harness_paths in config.py)."""
+    parts = path.split("/")
+    for entry in cfg["review"].get("harness_paths", []):
+        if entry.endswith("/"):
+            if path.startswith(entry) or f"/{entry}" in f"/{path}":
+                return True
+        elif parts[-1] == entry:
+            return True
+    return False
+
+
+def harness_changed(cfg: dict, name_status: list[tuple[str, str]]) -> list[str]:
+    """Agent configuration files that were added, edited, deleted or renamed. Always tampering: unlike tests,
+    an executor has no legitimate reason to change the instructions the next agent will read."""
+    return [f"{st} {path}" for st, path in name_status if harness_path(cfg, path)]
