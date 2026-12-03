@@ -74,11 +74,16 @@ def _wrap(cmd: list[str], rw: tuple, ro: tuple, sandboxed: bool) -> list[str]:
 
 
 def _parse(out: str, seconds: float) -> CloudResult:
-    try:
-        d = json.loads(out.strip().splitlines()[-1] if out.strip() else "{}")
-    except (ValueError, IndexError):
-        return CloudResult(False, None, out[-2000:], seconds, error="output is not JSON")
-    return _from_summary(stream.final_result(d) or d, seconds)
+    """The summary is the last JSON object in the output. stderr is merged here, and a CLI warning can come
+    after it (agy prints "jetski: no output produced ..." when plan mode denies a tool), so scan back."""
+    for line in reversed(out.strip().splitlines()):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(d, dict):
+            return _from_summary(stream.final_result(d) or d, seconds)
+    return CloudResult(False, None, out[-2000:], seconds, error="output is not JSON")
 
 
 def _from_summary(d: dict, seconds: float) -> CloudResult:

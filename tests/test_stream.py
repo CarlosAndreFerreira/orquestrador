@@ -51,6 +51,14 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual((r.text, r.tokens_in, r.tokens_out), ("ok", 4, 2))
 
 
+    def test_parse_skips_a_warning_after_the_summary(self):
+        out = '{"structured_output": {"verdict": "APPROVE"}, "usage": {}}\njetski: no output produced\n'
+        r = cloud._parse(out, 1.0)
+        self.assertTrue(r.ok)
+        self.assertEqual(r.data, {"verdict": "APPROVE"})
+        self.assertEqual(cloud._parse("not json at all", 1.0).error, "output is not JSON")
+
+
 class SupervisedRunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="orq-s-"))
