@@ -90,15 +90,24 @@ class Engine:
         self.git(wt, "reset", "--hard", base)
         self.git(wt, "clean", "-fdx", "-e", ".agent-memory")
 
+    def harness_changes(self, wt: Path, base: str) -> list[tuple[str, str]]:
+        """(status, path) of agent configuration that differs from base. Gitignored files count too ("A!"):
+        .claude/settings.local.json and CLAUDE.local.md are usually ignored, and Claude still loads them."""
+        _l, pairs, _p = verify.diff_stats(wt, base)
+        changed = [(st, path) for st, path in pairs if policy.harness_path(self.cfg, path)]
+        ignored = verify.ignored_files(wt, self.cfg["review"].get("harness_paths", []))
+        return changed + [("A!", path) for path in ignored if policy.harness_path(self.cfg, path)]
+
     def restore_harness(self, run_id: str, task: Task, wt: Path, base: str) -> list[str]:
         """Put agent configuration back to the base commit (added files removed) before any agent runs in this
         clone. An executor could otherwise leave CLAUDE.md / AGENTS.md / .claude/settings.json for the advisor,
         the reviewer or the next rung, which load them as project instructions (and Claude runs project hooks).
         The change still counts as tampering in check(); this only keeps it from reaching the next agent."""
-        _l, pairs, _p = verify.diff_stats(wt, base)
-        changed = [(st, path) for st, path in pairs if policy.harness_path(self.cfg, path)]
+        changed = self.harness_changes(wt, base)
         for st, path in changed:
-            if st.startswith("A"):
+            if st == "A!":                      # gitignored: git does not track it, so just delete it
+                (wt / path).unlink(missing_ok=True)
+            elif st.startswith("A"):
                 self.git(wt, "rm", "-q", "-f", "--", path)
             else:
                 self.git(wt, "checkout", base, "--", path)
@@ -108,8 +117,7 @@ class Engine:
 
     # ---------------------------------------------------------------- one check of the current worktree
     def check(self, task: Task, wt: Path, base: str) -> tuple[bool, str, str]:
-        _lines, pairs, _patch = verify.diff_stats(wt, base)
-        harness = policy.harness_changed(self.cfg, pairs)
+        harness = [f"{st.rstrip('!')} {path}" for st, path in self.harness_changes(wt, base)]
         if harness:
             return False, "tampering", ("Agent configuration files were changed (not allowed; they were put back): "
                                         + ", ".join(harness) + ". Change only the code the task needs.")

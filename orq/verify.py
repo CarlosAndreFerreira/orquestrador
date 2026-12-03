@@ -102,3 +102,14 @@ def diff_stats(worktree: Path, base: str) -> tuple[int, list[tuple[str, str]], s
     lines = sum(int(a) + int(b) for a, b, *_ in (l.split("\t") for l in num.splitlines()) if a.isdigit() and b.isdigit())
     pairs = list(zip(fields[0::2], fields[1::2]))
     return lines, pairs, patch
+
+
+def ignored_files(worktree: Path, entries: list[str]) -> list[str]:
+    """Untracked files that .gitignore (or the user's global excludes) hide from `git add -A`, limited to the
+    given entries: "dir/" means anything under a directory of that name, "name" a file of that name anywhere."""
+    specs = [f":(glob)**/{e}**" if e.endswith("/") else f":(glob)**/{e}" for e in entries]
+    if not specs:
+        return []
+    r = subprocess.run(["git", "-C", str(worktree), "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                        "--", *specs], capture_output=True, text=True)
+    return [f for f in r.stdout.split("\0") if f]

@@ -116,8 +116,8 @@ detached process, so it continues when the Claude session ends.
 - **Agent configuration is off limits to executors.** Creating, editing or deleting `CLAUDE.md`, `AGENTS.md`,
   `GEMINI.md`, `.claude/`, `.agents/`, `.gemini/`, `opencode.json`, `.opencode/`, `.codex/` or `.mcp.json`
   (`review.harness_paths`) counts as tampering. Before every agent call orq puts these files back to the base
-  commit, so the advisor, the reviewer and the next rung never load instructions or hooks that an executor
-  wrote. Claude advisors and reviewers also run with `--safe-mode`: Claude runs project hooks even in `-p`
+  commit (gitignored ones such as `.claude/settings.local.json` included), so the advisor, the reviewer and
+  the next rung never load instructions or hooks that an executor wrote. Claude advisors and reviewers also run with `--safe-mode`: Claude runs project hooks even in `-p`
   (checked 2026-12-03).
 - **Nothing reaches your branches** without you: orq commits only to `orq/...` branches.
 - **No dependencies** outside the Python standard library, so there is no supply-chain surface.
