@@ -424,6 +424,11 @@ class DependsOnTest(unittest.TestCase):
     def run_plan(self, tasks, behaviour):
         tmp = Path(tempfile.mkdtemp(prefix="orq-d-"))
         repo, _pf, cfg = setup(tmp)
+        # Like any real Python repo: without this, the gate's bytecode is committed in every branch and two
+        # dependency branches conflict on __pycache__/m.*.pyc (seen in CI, where PYTHONDONTWRITEBYTECODE is unset).
+        (repo / ".gitignore").write_text("__pycache__/\n")
+        subprocess.run(["git", "-C", str(repo), "add", ".gitignore"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-qm", "ignore bytecode"], check=True)
         for name, body in {"g": "from g import g\n    def test(self): self.assertEqual(g(), 3)",
                            "h": "from h import h\n    def test(self): self.assertEqual(h(), 5)",
                            "k": "from k import k\n    def test(self): self.assertEqual(k(), 8)"}.items():
