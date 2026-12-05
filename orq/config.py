@@ -22,17 +22,20 @@ DEFAULTS: dict = {
     # model's opinion. "fresh" = start again from the base commit, with the previous diff and errors as context.
     "ladder": [
         {"kind": "local", "model": "primary", "rounds": 2},
-        # A hint, then one more local round. Gemini 4 Neon (High) through Antigravity: one reasoning question
-        # on a diff and its errors, so the base model fits better than the Orchestrator variant.
-        {"kind": "advisor", "agent": "agy", "model": "gemini-4-neon-high"},
+        # A hint, then one more local round. Claude Opus first (2026-12-05): in the first runs agy answered only
+        # 4 of 7 calls (quota, errors) and Claude 2 of 2. It runs read-only (plan mode) like the reviewer, so it
+        # can read the repository as agy does, at effort high: one rare, hard diagnosis per escalation.
+        {"kind": "advisor", "agent": "claude", "model": "opus", "effort": "high"},
         {"kind": "local", "model": "primary", "rounds": 1, "with_hint": True},
         {"kind": "local", "model": "backup", "rounds": 2, "fresh": True},
         {"kind": "cloud", "agent": "claude", "model": "sonnet", "rounds": 1, "fresh": True},
     ],
     # If the advisor fails (quota, rate limit, no answer), the next one in this list is asked, in order.
     # model "auto" for OpenRouter = the first model of openrouter.preference that OpenRouter offers now.
+    # effort: low | medium | high | xhigh | max, passed as --effort to claude/agy ("" = the CLI's default).
+    # For agy the level is also in the model name (gemini-4-neon-high), so it needs no effort key.
     "advisor_fallback": [
-        {"agent": "claude", "model": "opus"},
+        {"agent": "agy", "model": "gemini-4-neon-high"},
         {"agent": "openrouter", "model": "auto"},
     ],
     "openrouter": {
@@ -83,6 +86,17 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
+EFFORTS = ("", "low", "medium", "high", "xhigh", "max")
+
+
+def _check_effort(entry: dict) -> None:
+    effort = entry.get("effort", "")
+    if effort not in EFFORTS:
+        raise ValueError(f"effort must be one of {', '.join(EFFORTS[1:])}: {entry}")
+    if effort and entry.get("agent") == "openrouter":
+        raise ValueError(f"effort is not supported for openrouter advisors: {entry}")
+
+
 def validate(cfg: dict) -> None:
     ex = cfg["executor"]
     if not ex.get("primary") or not ex.get("backup"):
@@ -94,11 +108,14 @@ def validate(cfg: dict) -> None:
             raise ValueError(f"unknown ladder step kind: {step}")
         if step["kind"] == "advisor" and step.get("agent") not in ("claude", "agy", "openrouter"):
             raise ValueError(f"advisor steps need agent claude, agy or openrouter: {step}")
+        if step["kind"] == "advisor":
+            _check_effort(step)
         if step["kind"] == "cloud" and step.get("agent") not in ("claude", "agy"):
             raise ValueError(f"cloud steps need agent claude or agy: {step}")
     for f in cfg.get("advisor_fallback", []):
         if not isinstance(f, dict) or f.get("agent") not in ("claude", "agy", "openrouter"):
             raise ValueError(f"advisor_fallback entries need agent claude, agy or openrouter: {f}")
+        _check_effort(f)
     if cfg["review"]["when"] not in ("always", "high_risk", "never"):
         raise ValueError("review.when must be always, high_risk or never")
     if cfg["memory"]["max_parallel"] < 1:

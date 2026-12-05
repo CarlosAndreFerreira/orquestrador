@@ -12,6 +12,7 @@ class Step:
     rounds: int = 1
     fresh: bool = False      # restart from the base commit
     with_hint: bool = False  # include the advisor's hint in the prompt
+    effort: str = ""         # advisor only: reasoning effort passed to the CLI ("" = the CLI's default)
 
 
 def ladder(cfg: dict) -> list[Step]:
@@ -23,7 +24,7 @@ def ladder(cfg: dict) -> list[Step]:
                               bool(s.get("with_hint"))))
         else:
             steps.append(Step(s["kind"], s["agent"], s.get("model", ""), int(s.get("rounds", 1)),
-                              bool(s.get("fresh")), False))
+                              bool(s.get("fresh")), False, s.get("effort", "")))
     return steps
 
 

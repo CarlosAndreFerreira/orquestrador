@@ -97,6 +97,16 @@ class ConfigTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.validate(bad)
 
+    def test_advisor_effort_is_checked(self):
+        config.validate(CFG)                                     # defaults: Claude at high, agy and OpenRouter none
+        self.assertEqual([s.effort for s in policy.ladder(CFG) if s.kind == "advisor"], ["high"])
+        for entry in ({"agent": "claude", "model": "opus", "effort": "huge"},
+                      {"agent": "openrouter", "model": "auto", "effort": "high"}):
+            bad = copy.deepcopy(CFG)
+            bad["advisor_fallback"] = [entry]
+            with self.assertRaises(ValueError):
+                config.validate(bad)
+
     def test_toml_override(self):
         with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
             f.write('[executor]\nbackup = "gemma4:26b-a4b"\n')

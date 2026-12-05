@@ -13,14 +13,15 @@ kind = "local"
 model = "primary"
 rounds = 2
 [[ladder]]
-kind = "advisor"               # a senior model gives a short hint (no tools; everything is in the prompt)
-agent = "agy"
-model = "gemini-4-neon-high"
+kind = "advisor"               # a senior model gives a short hint (read-only: diff + errors in the prompt)
+agent = "claude"
+model = "opus"
+effort = "high"                # low | medium | high | xhigh | max, passed as --effort ("" = the CLI's default)
 
 # If the advisor fails (quota, rate limit, no answer), ask the next one, in order.
 [[advisor_fallback]]
-agent = "claude"
-model = "opus"
+agent = "agy"
+model = "gemini-4-neon-high"   # for agy the level is in the model name; no effort needed
 [[advisor_fallback]]
 agent = "openrouter"
 model = "auto"                 # first model of [openrouter].preference that OpenRouter offers now

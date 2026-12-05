@@ -2,7 +2,8 @@
 
 Cost and safety rules (measured 2026-12-01):
 - `--strict-mcp-config` with an empty MCP config cuts a Claude call from ~110k to ~6k context tokens.
-- Advisors get no tools: all context is in the prompt. Reviewers run read-only (plan mode).
+- Advisors and reviewers run read-only (plan mode): the diff and errors are in the prompt, and they may read
+  the repository for more context. OpenRouter advisors get no tools at all.
 - Every call runs in the sandbox (only the worktree and the CLI's own config are visible) and in its own
   process group with a timeout.
 """
@@ -105,10 +106,11 @@ def _from_summary(d: dict, seconds: float) -> CloudResult:
 
 
 def claude_json(prompt: str, schema: dict, model: str, cwd: Path, timeout: float = 600,
-                read_only_tools: bool = False, sandboxed: bool = True) -> CloudResult:
+                read_only_tools: bool = False, sandboxed: bool = True, effort: str = "") -> CloudResult:
     cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json", "--json-schema", json.dumps(schema),
            *NO_MCP]
     cmd += ["--permission-mode", "plan"] if read_only_tools else ["--tools", ""]
+    cmd += ["--effort", effort] if effort else []
     # Advisors and reviewers get all context in the prompt, so they need no customization. --safe-mode skips
     # CLAUDE.md, skills, plugins and hooks: project hooks otherwise run even in -p (checked 2026-12-03), and this
     # process can write to ~/.claude.
@@ -146,10 +148,11 @@ def claude_execute(prompt: str, model: str, worktree: Path, timeout: float = 120
 
 
 def agy_json(prompt: str, schema: dict, cwd: Path, timeout: float = 900, sandboxed: bool = True,
-             model: str = "") -> CloudResult:
+             model: str = "", effort: str = "") -> CloudResult:
     """Antigravity in plan mode (read-only) with structured output."""
     cmd = [AGY, "-p", prompt, "--mode", "plan", "--output-format", "json", "--json-schema", json.dumps(schema)]
     cmd += ["--model", model] if model else []
+    cmd += ["--effort", effort] if effort else []
     home = Path.home()
     r = proc.run(_wrap(cmd, rw=(home / ".gemini",), ro=(cwd,), sandboxed=sandboxed),
                  cwd=cwd, timeout=timeout)
@@ -232,12 +235,15 @@ def openrouter_json(prompt: str, schema: dict, model: str, timeout: float = 300,
 
 
 def ask_json(agent: str, prompt: str, schema: dict, model: str, cwd: Path, read_only_tools: bool,
-             sandboxed: bool = True) -> CloudResult:
+             sandboxed: bool = True, effort: str = "") -> CloudResult:
+    """effort ("" = the CLI's default) goes to claude and agy as --effort; config.validate refuses it for
+    OpenRouter."""
     if agent == "claude":
-        return claude_json(prompt, schema, model or "sonnet", cwd, read_only_tools=read_only_tools, sandboxed=sandboxed)
+        return claude_json(prompt, schema, model or "sonnet", cwd, read_only_tools=read_only_tools, sandboxed=sandboxed,
+                           effort=effort)
     if agent == "openrouter":
         return openrouter_json(prompt, schema, model)
-    return agy_json(prompt, schema, cwd, sandboxed=sandboxed, model=model)
+    return agy_json(prompt, schema, cwd, sandboxed=sandboxed, model=model, effort=effort)
 
 
 def execute(agent: str, prompt: str, model: str, worktree: Path, sandboxed: bool = True,

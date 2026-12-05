@@ -14,3 +14,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["orq"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]      # f0/ holds probe scripts named test_*.py that exit on import

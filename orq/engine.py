@@ -169,13 +169,16 @@ class Engine:
     def advise(self, run_id: str, task: Task, wt: Path, step: policy.Step, base: str, last: str) -> dict | None:
         self.restore_harness(run_id, task, wt, base)
         _l, _p, patch = verify.diff_stats(wt, base)
-        prompt = (f"A local coding model is stuck on this task. Give it short, concrete advice. Do NOT run shell "
-                  f"commands: everything you need is below.\n\n"
+        prompt = (f"A local coding model is stuck on this task. Give it short, concrete advice. You are read-only: "
+                  f"do NOT run shell commands or tests (you cannot, and trying ends the call). The task, its diff and "
+                  f"the latest check result are below; read repository files with your file tools only if you need "
+                  f"more context.\n\n"
                   f"Task: {task.goal}\nCriteria:\n" + "\n".join(f"- {c}" for c in task.criteria) +
                   f"\n\nIts current diff:\n{patch[-12000:]}\n\nLatest check result:\n{last[-4000:]}\n")
-        tries = [(step.agent, step.model)] + [(f["agent"], f.get("model", "")) for f in self.cfg.get("advisor_fallback", [])
-                                               if f["agent"] != step.agent]
-        for agent, model in tries:
+        tries = [(step.agent, step.model, step.effort)] + [
+            (f["agent"], f.get("model", ""), f.get("effort", "")) for f in self.cfg.get("advisor_fallback", [])
+            if f["agent"] != step.agent]
+        for agent, model, effort in tries:
             if agent in self.down:
                 continue
             if not policy.within_budget(self.cfg, agent, self.state.calls_today(agent)):
@@ -190,10 +193,11 @@ class Engine:
                 if not model:
                     self.down[agent] = "none of the preferred models is offered now"
                     continue
-            r = cloud.ask_json(agent, prompt, cloud.HINT_SCHEMA, model, wt, read_only_tools=False,
-                               sandboxed=self.sandboxed)
+            # Read-only like the reviewer: the diff tail alone can lose file headers and the code around it.
+            r = cloud.ask_json(agent, prompt, cloud.HINT_SCHEMA, model, wt, read_only_tools=True,
+                               sandboxed=self.sandboxed, effort=effort)
             self.state.event("advisor", run_id, task.id, agent, model, r.tokens_in, r.tokens_out, r.seconds,
-                             "ok" if r.ok and r.data else "error", error=r.error[:300])
+                             "ok" if r.ok and r.data else "error", error=r.error[:300], effort=effort)
             if r.ok and r.data:
                 return r.data
             if cloud.unavailable(r.error):

@@ -22,7 +22,7 @@ Estas regras vêm de medições feitas nesta máquina a 2026-12-01 (`~/AI_PROJEC
 | O gate com os testes visíveis ficou verde em 20 de 20 corridas, e o código estava errado em 16. | Uma tarefa só passa se **testes de aceitação escondidos** também passarem. São escritos antes do trabalho, ficam fora do repositório e têm de falhar no commit base. |
 | Um limite de tempo matou o cliente do agente, mas o servidor dele continuou a editar o workspace. Um serviço em segundo plano retomou depois sessões antigas. | Cada volta corre **no seu próprio grupo de processos**, contra um **servidor OpenCode privado**. No fim de cada volta, o orq mata o grupo, interrompe a sessão pela API e espera até nada mudar. |
 | Um modelo local chamou o gate vezes sem conta depois de este passar. | Um **supervisor** para a volta quando há uma chamada de ferramenta repetida ou quando o agente fica parado. Os degraus cloud (Claude, agy) correm com `stream-json`, por isso as mesmas regras aplicam-se a eles, mais uma paragem quando o CLI não envia nenhum evento durante `stall_s` segundos. Os eventos de cada volta cloud ficam guardados ao lado do clone da tarefa (`*.ndjson`). |
-| Uma chamada ao Claude com os teus servidores MCP carregados gastou cerca de 110k tokens. Sem eles, gastou cerca de 6k. | As chamadas ao advisor correm **sem servidores MCP e sem ferramentas** (cerca de 6k tokens). As do revisor também não têm servidores MCP, mas precisam de ferramentas de leitura (mediram-se cerca de 67k tokens). Por isso, a revisão só corre em tarefas com risco ou escaladas, dentro de um orçamento diário. |
+| Uma chamada ao Claude com os teus servidores MCP carregados gastou cerca de 110k tokens. Sem eles, gastou cerca de 6k. | As chamadas ao advisor e ao revisor correm **sem servidores MCP** e só com ferramentas de leitura (modo plan): mediram-se cerca de 67–78k tokens numa revisão do Claude e cerca de 124k num conselho do agy. Por isso, o advisor só corre quando o modelo local fica preso, e a revisão só em tarefas com risco ou escaladas, dentro de um orçamento diário. |
 | Os revisores que só leem texto rejeitam menos de metade dos patches errados. | A revisão é **a segunda linha, não a primeira**. Um veredicto SUSPECT tem de trazer um comando de sonda. O orq corre a sonda, e só uma sonda que falha rejeita o patch. |
 
 ## Como funciona
@@ -50,7 +50,7 @@ plan.json ──▶ orq (máquina de estados, SQLite)
   | Situação | Quem | Porquê |
   |---|---|---|
   | Primeiras tentativas | local primário (2 voltas) | Grátis e privado |
-  | Continua a falhar | **advisor**: o Gemini 4 Neon (High) através do Antigravity, sem ferramentas, recebe o diff e os erros e devolve até 8 linhas. Se falhar (quota, sem resposta): o Claude Opus e depois o modelo mais capaz que o OpenRouter tiver (primeiro o `anthropic/claude-fable-5.2`) | Uma forma barata de desbloquear o modelo antes de escalar |
+  | Continua a falhar | **advisor**: o Claude Opus com effort `high`, só de leitura, recebe o diff e os erros (e pode ler o repositório) e devolve até 8 linhas. Se falhar (quota, sem resposta): o Gemini 4 Neon (High) através do Antigravity e depois o modelo mais capaz que o OpenRouter tiver (primeiro o `anthropic/claude-fable-5.2`) | Uma forma barata de desbloquear o modelo antes de escalar |
   | Depois da dica | local primário (1 volta, com a dica) | Aproveita a dica |
   | Continua a falhar | local backup (2 voltas, recomeça do commit base) | Falha de outra maneira |
   | Continua a falhar | executor na cloud: Claude Sonnet (1 volta, do commit base) | Último recurso |
