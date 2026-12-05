@@ -32,8 +32,9 @@ class PolicyTest(unittest.TestCase):
     def test_ladder_resolves_roles(self):
         steps = policy.ladder(CFG)
         self.assertEqual(steps[0].model, CFG["executor"]["primary"])
-        self.assertEqual([s.kind for s in steps], ["local", "advisor", "local", "local", "cloud"])
-        self.assertTrue(steps[2].with_hint and steps[3].fresh)
+        self.assertEqual([s.kind for s in steps], ["local", "advisor", "local", "local", "local", "cloud"])
+        self.assertTrue(steps[2].with_hint and steps[3].fresh and steps[4].fresh)
+        self.assertEqual([steps[3].model, steps[4].model], [CFG["executor"]["backup"], CFG["executor"]["backup2"]])
 
     def test_reviewer_is_never_the_authors_family(self):
         self.assertEqual(policy.reviewer(CFG, "kat-coder:35b"), "agy")
@@ -44,9 +45,17 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy.family(CFG, "qwen3.6:35b-a3b"), "qwen")
 
     def test_gemma_is_never_reviewed_by_agy(self):
-        # gemma and the models behind agy are both Google's: the backup's patches go to Claude only.
+        # gemma and the models behind agy are both Google's: a gemma patch goes to Claude only.
         self.assertEqual(policy.reviewers(CFG, "gemma4:26b-a4b"), ["claude"])
-        self.assertEqual(policy.reviewers(CFG, CFG["executor"]["backup"]), ["claude"])
+
+    def test_default_executors_and_their_reviewers(self):
+        ex = CFG["executor"]
+        # qwen4 and kat-coder are both Qwen: agy, then Claude, may review them. gemma (Google) goes to Claude only.
+        self.assertEqual([policy.family(CFG, ex[r]) for r in ("primary", "backup", "backup2")],
+                         ["qwen", "qwen", "google"])
+        self.assertEqual(policy.reviewers(CFG, ex["primary"]), ["agy", "claude"])
+        self.assertEqual(policy.reviewers(CFG, ex["backup2"]), ["claude"])
+        self.assertEqual(policy.family(CFG, "inkling-2-mini:latest"), "inkling")
 
     def test_risk_and_review(self):
         self.assertEqual(policy.risk(CFG, 10, ["src/app.py"]), "low")
@@ -95,6 +104,16 @@ class ConfigTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.validate(bad)
 
+    def test_backup2_must_differ_and_is_optional(self):
+        for role in ("primary", "backup"):
+            bad = copy.deepcopy(CFG)
+            bad["executor"]["backup2"] = bad["executor"][role]
+            with self.assertRaises(ValueError):
+                config.validate(bad)
+        ok = copy.deepcopy(CFG)
+        ok["executor"]["backup2"] = ""
+        config.validate(ok)
+
     def test_advisor_effort_is_checked(self):
         config.validate(CFG)                                     # defaults: Claude at high, agy and OpenRouter none
         self.assertEqual([s.effort for s in policy.ladder(CFG) if s.kind == "advisor"], ["high"])
@@ -107,8 +126,8 @@ class ConfigTest(unittest.TestCase):
 
     def test_toml_override(self):
         with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
-            f.write('[executor]\nbackup = "gemma4:26b-a4b"\n')
-        self.assertEqual(config.load(f.name)["executor"]["backup"], "gemma4:26b-a4b")
+            f.write('[executor]\nbackup = "inkling-2-mini:latest"\n')
+        self.assertEqual(config.load(f.name)["executor"]["backup"], "inkling-2-mini:latest")
 
 
 class AbortTest(unittest.TestCase):

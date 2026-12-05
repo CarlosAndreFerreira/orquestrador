@@ -31,7 +31,7 @@ These rules come from measurements on this machine on 2026-12-01 (`~/AI_PROJECTS
 plan.json ──▶ orq (state machine, SQLite)
                 │ for each task, in a git worktree on branch orq/<run>/<task>:
                 ▼
-   ┌── ladder: local primary ─▶ advisor hint ─▶ primary + hint ─▶ local backup ─▶ cloud (Claude)
+   ┌── ladder: primary ─▶ advisor hint ─▶ primary + hint ─▶ backup ─▶ backup 2 ─▶ cloud
    │      after each round: gate ─▶ hidden acceptance tests ─▶ tampering check   (sandboxed, no network)
    │      pass ─▶ risk ─▶ review by another family (high risk or escalated) ─▶ probe ─▶ commit on branch
    └── fail on every step ─▶ task "failed" (branch kept for inspection)
@@ -40,18 +40,25 @@ plan.json ──▶ orq (state machine, SQLite)
 - **Workspaces:** each task works in an independent clone (`git clone --no-hardlinks`, no remote), not a
   `git worktree`: a worktree's `.git` points into your repository, which the sandbox hides. orq fetches a
   passed result into branch `orq/<run>/<task>` of your repository.
-- **Executors:** `kat-coder:35b` is the primary and `gemma4:26b-a4b` is the backup. A backup should fail
-  *differently* from the primary, so it is from another model family. The choice comes from the F0 runs,
-  which were stopped early after 11 clean runs: gemma4 passed 3 of 3, kat-coder 2 of 3, qwen3.6 2 of 3
-  and qwen3-coder 0 of 2. **This is a provisional choice: the sample is too small to prove a difference.**
+- **Executors (the user's choice, 2026-12-05):**
+  - `qwen4:35b-a3b` is the primary;
+  - `kat-coder:35b` is the backup;
+  - `gemma4:26b-a4b` is the second backup.
+- **Evidence for the choice:**
+  - F2: qwen4 and kat-coder both passed 4 of 4 real financas-at tasks in one round.
+  - F1: qwen4 passed 2 of 2 and kat-coder 1 of 2.
+  - Neither result proves a difference.
+- **Family:** kat-coder is from the same family as qwen4 (Qwen), so it tends to fail the same way. gemma4 (Google)
+  is the attempt that fails differently, and only Claude reviews its patches.
 - **Who is called when** (from `orq.example.toml`):
 
   | Situation | Who | Why |
   |---|---|---|
   | First attempts | local primary (2 rounds) | Free, private |
-  | Still failing | **advisor**: Claude Opus at effort `high`, read-only, gets the diff and the errors (and may read the repository), returns ≤ 8 lines. If it fails (quota, no answer): Gemini 4 Neon (High) through Antigravity, then the most capable model OpenRouter offers (`anthropic/claude-fable-5.2` first) | A cheap way to unblock the model before a full escalation |
+  | Still failing | **advisor**: Claude Opus at effort `high`, read-only, gets the diff and the errors (and may read the repository), returns ≤ 8 lines. If it fails (quota, no answer): Gemini 4 Neon (High) through Antigravity, then the first model OpenRouter offers from `openrouter.preference` (DeepSeek V4 Pro, Kimi K3.1 Pro, GLM-5.4) | A cheap way to unblock the model before a full escalation |
   | After the hint | local primary (1 round, with the hint) | Uses the hint |
-  | Still failing | local backup (2 rounds, starts again from base) | Different failure modes |
+  | Still failing | local backup: kat-coder (2 rounds, starts again from base) | Another model |
+  | Still failing | local second backup: gemma4 (1 round, from base) | Another family: different failure modes |
   | Still failing | cloud executor: Claude Sonnet (1 round, from base) | Last resort |
   | Passed, risky or escalated | reviewer: agy, or Claude if the author is Google | Never the author's family |
   | After a failure | every failed check is an event in orq's SQLite state (model, stage, output) | Data for routing; writing to the AQP playbook is **not built yet** |
@@ -142,7 +149,7 @@ data in that file: the ladder, review rules, budgets, memory limits, supervisor 
 | Ladder, advisor, checks, tampering, review with probe, commit | Built; flow tests with fake models (`tests/test_engine.py`) |
 | Memory manager, slots, supervisor, CLI, MCP | Built; unit tests (`tests/test_units.py`) |
 | End-to-end with real models | **To do** |
-| Backup model choice | `gemma4:26b-a4b`, provisional: F0 was stopped after 11 clean runs (`~/AI_PROJECTS/aqp-results/f0-2026-12-01/RESUMO.md`) |
+| Executor choice | qwen4, then kat-coder, then gemma4. This is the user's choice. F1 and F2 showed no proven difference (`~/AI_PROJECTS/aqp-results/f1-2026-12-05/`, `f2-2026-12-05/`) |
 | Research lane (Perplexity) and plan generation | **Not built** (see `PLANO.md` §3.4 and F3/F4) |
 | Lessons into the AQP playbook | **Not built**; failures are recorded as events in orq's state |
 | Long-running daemon | Not needed yet: detached worker processes and SQLite state |

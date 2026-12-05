@@ -31,7 +31,7 @@ Estas regras vêm de medições feitas nesta máquina a 2026-12-01 (`~/AI_PROJEC
 plan.json ──▶ orq (máquina de estados, SQLite)
                 │ para cada tarefa, num git worktree no branch orq/<run>/<tarefa>:
                 ▼
-   ┌── escada: local primário ─▶ dica do advisor ─▶ primário + dica ─▶ local backup ─▶ cloud (Claude)
+   ┌── escada: primário ─▶ dica do advisor ─▶ primário + dica ─▶ backup ─▶ backup 2 ─▶ cloud
    │      depois de cada volta: gate ─▶ testes de aceitação escondidos ─▶ verificação de alterações aos testes
    │      (tudo em sandbox, sem rede)
    │      passa ─▶ risco ─▶ revisão por outra família (risco alto ou escalada) ─▶ sonda ─▶ commit no branch
@@ -41,18 +41,25 @@ plan.json ──▶ orq (máquina de estados, SQLite)
 - **Espaços de trabalho:** cada tarefa trabalha num clone independente (`git clone --no-hardlinks`, sem
   remote), e não num `git worktree`: o `.git` de um worktree aponta para o teu repositório, que o sandbox
   esconde. O orq traz um resultado aprovado para o branch `orq/<run>/<tarefa>` do teu repositório.
-- **Executores:** o `kat-coder:35b` é o primário e o `gemma4:26b-a4b` é o backup. O backup deve falhar
-  de forma *diferente* do primário, por isso é de outra família de modelos. A escolha vem da F0, que foi
-  parada mais cedo, com 11 corridas limpas: o gemma4 passou 3 de 3, o kat-coder 2 de 3, o qwen3.6 2 de 3
-  e o qwen3-coder 0 de 2. **É uma escolha provisória: a amostra é pequena demais para provar uma diferença.**
+- **Executores (escolha do utilizador, 2026-12-05):**
+  - o `qwen4:35b-a3b` é o primário;
+  - o `kat-coder:35b` é o backup;
+  - o `gemma4:26b-a4b` é o segundo backup.
+- **Base da escolha:**
+  - F2: o qwen4 e o kat-coder passaram os dois as 4 tarefas reais do financas-at, numa volta.
+  - F1: o qwen4 passou 2 de 2 e o kat-coder 1 de 2.
+  - Nenhum destes resultados prova uma diferença.
+- **Família:** o kat-coder é da mesma família do qwen4 (Qwen), por isso tende a falhar da mesma maneira. O gemma4
+  (Google) é a tentativa que falha de outra maneira, e só o Claude revê os patches dele.
 - **Quem é chamado e quando** (de `orq.example.toml`):
 
   | Situação | Quem | Porquê |
   |---|---|---|
   | Primeiras tentativas | local primário (2 voltas) | Grátis e privado |
-  | Continua a falhar | **advisor**: o Claude Opus com effort `high`, só de leitura, recebe o diff e os erros (e pode ler o repositório) e devolve até 8 linhas. Se falhar (quota, sem resposta): o Gemini 4 Neon (High) através do Antigravity e depois o modelo mais capaz que o OpenRouter tiver (primeiro o `anthropic/claude-fable-5.2`) | Uma forma barata de desbloquear o modelo antes de escalar |
+  | Continua a falhar | **advisor**: o Claude Opus com effort `high`, só de leitura, recebe o diff e os erros (e pode ler o repositório) e devolve até 8 linhas. Se falhar (quota, sem resposta): o Gemini 4 Neon (High) através do Antigravity e depois o primeiro modelo de `openrouter.preference` que o OpenRouter tiver (DeepSeek V4 Pro, Kimi K3.1 Pro, GLM-5.4) | Uma forma barata de desbloquear o modelo antes de escalar |
   | Depois da dica | local primário (1 volta, com a dica) | Aproveita a dica |
-  | Continua a falhar | local backup (2 voltas, recomeça do commit base) | Falha de outra maneira |
+  | Continua a falhar | backup local: kat-coder (2 voltas, recomeça do commit base) | Outro modelo |
+  | Continua a falhar | segundo backup local: gemma4 (1 volta, do commit base) | Outra família: falha de outra maneira |
   | Continua a falhar | executor na cloud: Claude Sonnet (1 volta, do commit base) | Último recurso |
   | Passou, com risco ou escalada | revisor: agy, ou o Claude se o autor for da Google | Nunca da família do autor |
   | Depois de uma falha | cada verificação falhada fica como evento no estado SQLite do orq (modelo, fase, saída) | Dados para o routing; escrever no playbook do AQP **ainda não está construído** |
@@ -150,7 +157,7 @@ supervisor e as skills.
 | Escada, advisor, verificações, alterações aos testes, revisão com sonda, commit | Construído; testes de fluxo com modelos falsos (`tests/test_engine.py`) |
 | Gestor de memória, slots, supervisor, CLI, MCP | Construído; testes unitários (`tests/test_units.py`) |
 | Teste ponta a ponta com modelos reais | **Por fazer** |
-| Escolha do modelo de backup | `gemma4:26b-a4b`, provisório: a F0 foi parada com 11 corridas limpas (`~/AI_PROJECTS/aqp-results/f0-2026-12-01/RESUMO.md`) |
+| Escolha dos executores | qwen4, depois kat-coder, depois gemma4. É uma escolha do utilizador. A F1 e a F2 não provaram nenhuma diferença (`~/AI_PROJECTS/aqp-results/f1-2026-12-05/`, `f2-2026-12-05/`) |
 | Pesquisa (Perplexity) e geração de planos | **Não construído** (ver `PLANO.md` §3.4 e as fases F3 e F4) |
 | Lições no playbook do AQP | **Não construído**; as falhas ficam como eventos no estado do orq |
 | Daemon permanente | Ainda não é preciso: há processos independentes e estado em SQLite |

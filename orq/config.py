@@ -11,12 +11,16 @@ from pathlib import Path
 
 DEFAULTS: dict = {
     "executor": {
-        "primary": "kat-coder:35b",
-        # Chosen 2026-12-01 from the F0 runs (stopped early, 11 clean runs): gemma4 passed 3/3, with no false
-        # "done", and it is another family than kat-coder, so its failures are less correlated. Provisional:
-        # the sample is small. qwen3-coder (0/2) and qwen3.6 (kat-coder's base, 2/3) were the other candidates.
-        "backup": "gemma4:26b-a4b",
-        "round_timeout": 600,
+        # The user's choice (2026-12-05, after F2 in ~/AI_PROJECTS/aqp-results/f2-2026-12-05): qwen4 and kat-coder
+        # both passed 4/4 real financas-at tasks in one round (median 333 s against 313 s); in F1 qwen4 passed 2/2
+        # where kat-coder had a false "done". The F2 rule alone would have kept kat-coder.
+        "primary": "qwen4:35b-a3b",
+        # kat-coder is the same family as qwen4 (Qwen), so its failures are more correlated with the primary's;
+        # gemma4 (Google) comes after it as the different-family attempt. inkling was F1's pick for the backup.
+        "backup": "kat-coder:35b",
+        "backup2": "gemma4:26b-a4b",
+        # qwen4 reasons longer: it hit 600 s on a small F1 task; its longest F2 round was 470 s.
+        "round_timeout": 900,
     },
     # Attempts in order. Escalation happens only on executable signals (gate, acceptance tests), never on a
     # model's opinion. "fresh" = start again from the base commit, with the previous diff and errors as context.
@@ -28,6 +32,7 @@ DEFAULTS: dict = {
         {"kind": "advisor", "agent": "claude", "model": "opus", "effort": "high"},
         {"kind": "local", "model": "primary", "rounds": 1, "with_hint": True},
         {"kind": "local", "model": "backup", "rounds": 2, "fresh": True},
+        {"kind": "local", "model": "backup2", "rounds": 1, "fresh": True},
         {"kind": "cloud", "agent": "claude", "model": "sonnet", "rounds": 1, "fresh": True},
     ],
     # If the advisor fails (quota, rate limit, no answer), the next one in this list is asked, in order.
@@ -39,9 +44,11 @@ DEFAULTS: dict = {
         {"agent": "openrouter", "model": "auto"},
     ],
     "openrouter": {
-        # Ranked by capability (most capable first). Checked against OpenRouter's live model list.
-        "preference": ["anthropic/claude-fable-5.2", "openai/gpt-6.2-astra-pro", "anthropic/claude-fable-5.1",
-                       "openai/gpt-6-astra-pro", "openai/gpt-5.5-pro"],
+        # The user's choice (2026-12-05): Chinese flagship models, in this order. Each one answered a live
+        # HINT_SCHEMA call with structured output. Not qwen: that is the executors' family. Checked against
+        # OpenRouter's live model list at call time; the first one offered is used.
+        "preference": ["deepseek/deepseek-v4-pro-0813", "moonshotai/kimi-k3.1-pro", "z-ai/glm-5.4",
+                       "deepseek/deepseek-v4-pro"],
         "max_tokens": 4000,
     },
     "review": {
@@ -62,8 +69,9 @@ DEFAULTS: dict = {
     # Family = the company that trained the model: agy runs Google models, so it must never review gemma's work.
     "families": {
         "kat-coder": "qwen", "qwen": "qwen", "gemma": "google", "gemini": "google", "claude": "anthropic",
-        "agy": "google",
-        "anthropic/": "anthropic", "openai/": "openai", "google/": "google",
+        "agy": "google", "nemotron": "nvidia", "inkling": "inkling",   # inkling: assumed own family (F1)
+        "anthropic/": "anthropic", "openai/": "openai", "google/": "google", "qwen/": "qwen",
+        "deepseek/": "deepseek", "moonshotai/": "moonshot", "z-ai/": "zhipu",
     },
     # OpenRouter is paid per token, so it gets the tightest daily limit.
     "budget": {"claude_calls_per_day": 20, "agy_calls_per_day": 30, "openrouter_calls_per_day": 10},
@@ -103,6 +111,8 @@ def validate(cfg: dict) -> None:
         raise ValueError("executor.primary and executor.backup are required")
     if ex["primary"] == ex["backup"]:
         raise ValueError("executor.backup must differ from executor.primary")
+    if ex.get("backup2") and ex["backup2"] in (ex["primary"], ex["backup"]):
+        raise ValueError("executor.backup2 must differ from executor.primary and executor.backup")
     for step in cfg["ladder"]:
         if step.get("kind") not in ("local", "advisor", "cloud"):
             raise ValueError(f"unknown ladder step kind: {step}")

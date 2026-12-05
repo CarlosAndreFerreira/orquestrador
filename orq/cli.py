@@ -125,8 +125,9 @@ def doctor(cfg: dict) -> dict:
     checks["agy"] = Path(os.environ.get("ORQ_AGY", Path.home() / ".gemini/bin/agy")).exists()
     try:
         tags = {m["name"] for m in Ollama()._req("/api/tags")["models"]}
-        for role in ("primary", "backup"):
-            checks[f"ollama:{cfg['executor'][role]}"] = cfg["executor"][role] in tags
+        for role in ("primary", "backup", "backup2"):
+            if cfg["executor"].get(role):
+                checks[f"ollama:{cfg['executor'][role]}"] = cfg["executor"][role] in tags
     except Exception as e:
         checks["ollama"] = f"unreachable: {e}"
     checks["mem_available_gib"] = round(mem_available() / GIB, 1)

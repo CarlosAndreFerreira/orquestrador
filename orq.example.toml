@@ -2,9 +2,10 @@
 # Every key has a built-in default (orq/config.py); a file only needs the keys it changes.
 
 [executor]
-primary = "kat-coder:35b"      # local executor (Ollama), first in the ladder
-backup  = "gemma4:26b-a4b"     # another family than the primary; chosen from F0 (provisional, small sample)
-round_timeout = 600            # seconds per agent round (hard cap; the supervisor may stop it earlier)
+primary = "qwen4:35b-a3b"      # local executor (Ollama), first in the ladder
+backup  = "kat-coder:35b"      # second local attempt (same family as qwen4: Qwen)
+backup2 = "gemma4:26b-a4b"     # third local attempt, another family (Google); "" = no third attempt
+round_timeout = 900            # seconds per agent round (hard cap; the supervisor may stop it earlier)
 
 # The ladder: attempts in order. orq climbs only on executable signals (gate, acceptance, tampering).
 # kind = local | advisor | cloud.  fresh = restart from the base commit.  with_hint = use the advisor's hint.
@@ -27,7 +28,7 @@ agent = "openrouter"
 model = "auto"                 # first model of [openrouter].preference that OpenRouter offers now
 
 [openrouter]                   # needs OPENROUTER_API_KEY, or ~/.config/orq/openrouter.key with mode 600
-preference = ["anthropic/claude-fable-5.2", "openai/gpt-6.2-astra-pro", "anthropic/claude-fable-5.1"]
+preference = ["deepseek/deepseek-v4-pro-0813", "moonshotai/kimi-k3.1-pro", "z-ai/glm-5.4"]
 max_tokens = 4000
 [[ladder]]
 kind = "local"
@@ -38,6 +39,11 @@ with_hint = true
 kind = "local"
 model = "backup"
 rounds = 2
+fresh = true
+[[ladder]]
+kind = "local"
+model = "backup2"
+rounds = 1
 fresh = true
 [[ladder]]
 kind = "cloud"

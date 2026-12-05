@@ -102,7 +102,8 @@ class EngineTest(unittest.TestCase):
         res, calls, st, repo = self.run_with(beh)
         self.assertEqual(res["t1"], "passed")
         primary, backup = config.DEFAULTS["executor"]["primary"], config.DEFAULTS["executor"]["backup"]
-        self.assertEqual([c[0] for c in calls], [primary, primary, "advisor:claude", primary, backup, "review:claude"])
+        # The backup (kat-coder) is not Google, so agy reviews first.
+        self.assertEqual([c[0] for c in calls], [primary, primary, "advisor:claude", primary, backup, "review:agy"])
         self.assertTrue(calls[3][1], "the round after the advisor must carry the hint")
         t = st.tasks("r1")[0]
         self.assertEqual((t["author"], t["detail"]["review"]), (backup, "approved"))
@@ -280,7 +281,7 @@ class EngineTest(unittest.TestCase):
         eng = Engine(cfg, st, mem=FakeMem())
         reviewers = []
         def fake_local(run_id, task, wt, model, prompt, n):
-            val = 2 if model == cfg["executor"]["backup"] else 3
+            val = 2 if model == cfg["executor"]["backup2"] else 3     # only gemma (the last local rung) solves it
             (wt / "m.py").write_text(f"def f():\n    return {val}\n")
             return "exit:0", True
         def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
@@ -298,7 +299,7 @@ class EngineTest(unittest.TestCase):
             res = eng.run("r1", plan_mod.load(pf, repo), repo)
         finally:
             cloud.ask_json = orig
-        self.assertEqual(st.tasks("r1")[0]["author"], cfg["executor"]["backup"])
+        self.assertEqual(st.tasks("r1")[0]["author"], cfg["executor"]["backup2"])
         self.assertNotIn("agy", reviewers)
         self.assertEqual(res["t1"], "needs_human")
 
