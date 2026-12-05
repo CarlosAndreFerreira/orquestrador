@@ -124,7 +124,7 @@ detached process, so it continues when the Claude session ends.
 - **Limit:** the sandbox protects files. It is not a network firewall, because the agents need Ollama and
   the cloud APIs.
 - **Limit:** with `sandbox.enabled = false`, a private OpenCode server does not die when its worker dies
-  (bwrap's `--die-with-parent` is what ties them). If a worker crashes there, run `orq abort <run>`.
+  (bwrap's `--die-with-parent` is what ties them). If a worker crashes there, run `orq abort <run>`: it also marks the run's unfinished tasks as `aborted`.
 - **Toolchains:** add what the checks need under `[sandbox]`, for example for Rust:
   `ro = ["~/.cargo", "~/.rustup"]`, a shared build cache in `rw`, and `env` with `CARGO_NET_OFFLINE = "true"`
   and `CARGO_TARGET_DIR`.

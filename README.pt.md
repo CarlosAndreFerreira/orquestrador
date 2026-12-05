@@ -131,7 +131,7 @@ execução é um processo independente, por isso continua quando a sessão do Cl
 - **Limite:** o sandbox protege os ficheiros. Não é uma firewall de rede, porque os agentes precisam do
   Ollama e das APIs da cloud.
 - **Limite:** com `sandbox.enabled = false`, um servidor OpenCode privado não morre quando o worker morre
-  (é o `--die-with-parent` do bwrap que os liga). Se um worker falhar nesse modo, corre `orq abort <run>`.
+  (é o `--die-with-parent` do bwrap que os liga). Se um worker falhar nesse modo, corre `orq abort <run>`: também marca como `aborted` as tarefas da run que não terminaram.
 - **Ferramentas de compilação:** acrescenta em `[sandbox]` o que as verificações precisam. Por exemplo,
   para Rust: `ro = ["~/.cargo", "~/.rustup"]`, uma cache de compilação partilhada em `rw`, e em `env`
   `CARGO_NET_OFFLINE = "true"` e `CARGO_TARGET_DIR`.

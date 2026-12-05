@@ -109,7 +109,12 @@ def abort(cfg: dict, run_id: str) -> dict:
         except (OSError, ValueError):
             pass
     st.update_run(run_id, status="aborted", ended=time.time())
-    return {"run": run_id, "worker_stopped": stopped_worker, "server_processes_killed": len(killed)}
+    # Only after the worker is stopped, so it cannot overwrite these. Finished tasks keep their result.
+    unfinished = [t["task_id"] for t in st.tasks(run_id) if t["status"] in ("running", "pending")]
+    for task_id in unfinished:
+        st.set_task(run_id, task_id, "aborted", reason="run aborted with orq abort")
+    return {"run": run_id, "worker_stopped": stopped_worker, "server_processes_killed": len(killed),
+            "tasks_aborted": unfinished}
 
 
 def doctor(cfg: dict) -> dict:

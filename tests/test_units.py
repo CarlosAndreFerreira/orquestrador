@@ -113,6 +113,27 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(config.load(f.name)["executor"]["backup"], "gemma4:26b-a4b")
 
 
+class AbortTest(unittest.TestCase):
+    def test_abort_marks_unfinished_tasks_and_keeps_finished_ones(self):
+        from orq import cli
+        from orq.state import State
+        cfg = copy.deepcopy(CFG)
+        cfg["paths"]["state"] = tempfile.mkdtemp(prefix="orq-abort-")
+        st = State(Path(cfg["paths"]["state"]) / "orq.db")
+        st.add_run("r1", "plan.json", "/repo")                   # no pgid: there is no worker to stop
+        st.set_task("r1", "done", "passed", branch="orq/r1/done")
+        st.set_task("r1", "busy", "running", branch="orq/r1/busy", worktree="/wt")
+        st.set_task("r1", "next", "pending")
+        out = cli.abort(cfg, "r1")
+        self.assertEqual(sorted(out["tasks_aborted"]), ["busy", "next"])
+        tasks = {t["task_id"]: t for t in st.tasks("r1")}
+        self.assertEqual({k: t["status"] for k, t in tasks.items()},
+                         {"done": "passed", "busy": "aborted", "next": "aborted"})
+        self.assertEqual(tasks["busy"]["branch"], "orq/r1/busy")         # branch and detail are kept
+        self.assertEqual(tasks["busy"]["detail"]["worktree"], "/wt")
+        self.assertEqual(st.run("r1")["status"], "aborted")
+
+
 class FakeOllama:
     def __init__(self, loaded, files):
         self._loaded, self.files, self.unloaded = dict(loaded), files, []
