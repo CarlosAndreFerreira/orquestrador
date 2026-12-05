@@ -26,7 +26,44 @@ RULES = (
 )
 
 
-def exec_prompt(task: Task, skill: str, history: list[str], hint: str | None) -> str:
+def truncate_lines(text: str, max_chars: int = 8000) -> str:
+    """Truncate text at a newline boundary without cutting mid-line."""
+    if len(text) <= max_chars:
+        return text
+    cut = text.rfind("\n", 0, max_chars)
+    if cut <= 0:
+        cut = max_chars
+    omitted_lines = text[cut:].count("\n")
+    return text[:cut] + f"\n... (truncated, {omitted_lines} more lines)"
+
+
+def worktree_handoff(wt: Path, base: str, round_status: str, reset: bool = False, max_chars: int = 8000) -> str:
+    """Summarize the worktree diff and stop reason for the next round."""
+    lines, pairs, patch = verify.diff_stats(wt, base)
+    parts: list[str] = []
+    if round_status == "timeout":
+        parts.append("Previous round ended by timeout; any partial edits may be incomplete or broken.")
+    elif round_status.startswith("stopped:"):
+        parts.append(f"Previous round was stopped ({round_status}); any partial edits may be incomplete or broken.")
+    elif round_status not in ("exit:0", "ok"):
+        parts.append(f"Previous round exited with `{round_status}`.")
+
+    if reset:
+        parts.append("The worktree has been reset to the base commit.")
+
+    if not pairs:
+        parts.append("Changes from previous attempt: none (0 files modified).")
+    else:
+        summary = ", ".join(f"{st} {p}" for st, p in pairs[:25])
+        if len(pairs) > 25:
+            summary += f", ... (+{len(pairs) - 25} more files)"
+        label = "Previous attempt diff (before reset)" if reset else "Current worktree diff"
+        parts.append(f"{label} ({lines} changed lines; files: {summary}):\n{truncate_lines(patch, max_chars)}")
+    return "\n".join(parts)
+
+
+def exec_prompt(task: Task, skill: str, history: list[str], hint: str | None,
+                handoff: str | None = None) -> str:
     parts = [f"Task: {task.goal}"]
     if task.criteria:
         parts.append("Acceptance criteria:\n" + "\n".join(f"- {c}" for c in task.criteria))
@@ -36,6 +73,8 @@ def exec_prompt(task: Task, skill: str, history: list[str], hint: str | None) ->
     if skill:
         parts.append(f"If the `{skill}` skill is available, follow it.")
     parts.append(RULES)
+    if handoff:
+        parts.append("Worktree state:\n" + handoff)
     if history:
         parts.append("Previous attempts failed. Latest result:\n" + history[-1][-3000:])
     if hint:
@@ -146,7 +185,15 @@ class Engine:
         with self.mem.slot() as slot:
             self.mem.ensure(model, wait_s=cfg["memory"]["wait_s"])
             root = Path(cfg["paths"]["state"]) / "runs" / run_id / "servers" / f"{task.id}-{n}"
-            srv = OcServer(root, cfg["ports"]["opencode_base"] + slot, sandboxed=self.sandboxed, binds=(wt,))
+            srv = OcServer(
+                root,
+                cfg["ports"]["opencode_base"] + slot,
+                sandboxed=self.sandboxed,
+                binds=(wt,),
+                models=(model,),
+                output_limit=cfg["executor"].get("output_limit", 16384),
+                context_limit=cfg["executor"].get("context_limit", 131072),
+            )
             srv.start()
             self.state.update_run(run_id, servers=[str(root)])
             try:
@@ -259,7 +306,8 @@ class Engine:
         wt = Path(cfg["paths"]["state"]) / "runs" / run_id / "worktrees" / task.id
         self.workspace(repo, wt, base, branch)
         st.set_task(run_id, task.id, "running", branch=branch, worktree=str(wt))
-        history, hint, author, escalated, n = [], None, None, False, 0
+        history, hint, handoff, author, escalated, n = [], None, None, None, False, 0
+        last_handoff = None
         skill = cfg["skills"].get("execute", "")
         feedback = cfg.get("acceptance_feedback", "summary")
         for i, step in enumerate(policy.ladder(cfg)):
@@ -268,24 +316,29 @@ class Engine:
                     adv = self.advise(run_id, task, wt, step, base, history[-1])
                     hint = (adv or {}).get("hint")
                     if adv and adv.get("restart"):
+                        if last_handoff is not None:
+                            handoff = worktree_handoff(wt, base, last_handoff, reset=True)
+                            last_handoff = None
                         self.reset(wt, base)
                 continue
             if step.with_hint and not hint:
                 continue
             if step.fresh:
+                if last_handoff is not None:
+                    handoff = worktree_handoff(wt, base, last_handoff, reset=True)
                 self.reset(wt, base)
             escalated = escalated or i > 0
             for _ in range(step.rounds):
                 n += 1
                 self.restore_harness(run_id, task, wt, base)
-                prompt = exec_prompt(task, skill, history, hint if step.with_hint else None)
+                prompt = exec_prompt(task, skill, history, hint if step.with_hint else None, handoff=handoff)
                 if step.kind == "local":
-                    status, safe = self.local_round(run_id, task, wt, step.model, prompt, n)
+                    round_status, safe = self.local_round(run_id, task, wt, step.model, prompt, n)
                     if not safe:
                         st.set_task(run_id, task.id, "unsafe_stop", reason="the agent did not stop cleanly")
                         raise RuntimeError(f"task {task.id}: round {n} did not stop cleanly; run aborted")
                 else:
-                    _status, safe = self.cloud_round(run_id, task, wt, step, prompt)
+                    round_status, safe = self.cloud_round(run_id, task, wt, step, prompt)
                     if not safe:
                         st.set_task(run_id, task.id, "unsafe_stop", reason=f"{step.agent} did not stop cleanly")
                         raise RuntimeError(f"task {task.id}: cloud round {n} did not stop cleanly; run aborted")
@@ -295,6 +348,8 @@ class Engine:
                 if ok:
                     return self.finish(run_id, plan, task, wt, repo, base, author, escalated)
                 history.append(failure_summary(stage, out, feedback))
+                last_handoff = round_status
+                handoff = worktree_handoff(wt, base, round_status, reset=False)
         st.set_task(run_id, task.id, "failed", author=author, last=history[-1][-1500:] if history else "")
         self.cleanup(repo, wt, keep=True)
         return "failed"

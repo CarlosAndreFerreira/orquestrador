@@ -6,6 +6,8 @@ primary = "qwen4:35b-a3b"      # local executor (Ollama), first in the ladder
 backup  = "kat-coder:35b"      # second local attempt (same family as qwen4: Qwen)
 backup2 = "gemma4:26b-a4b"     # third local attempt, another family (Google); "" = no third attempt
 round_timeout = 900            # seconds per agent round (hard cap; the supervisor may stop it earlier)
+context_limit = 131072         # written into isolated opencode.json per model
+output_limit = 16384           # prevents OpenCode output truncation on local models
 
 # The ladder: attempts in order. orq climbs only on executable signals (gate, acceptance, tampering).
 # kind = local | advisor | cloud.  fresh = restart from the base commit.  with_hint = use the advisor's hint.

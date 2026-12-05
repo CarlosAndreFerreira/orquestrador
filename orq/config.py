@@ -21,6 +21,9 @@ DEFAULTS: dict = {
         "backup2": "gemma4:26b-a4b",
         # qwen4 reasons longer: it hit 600 s on a small F1 task; its longest F2 round was 470 s.
         "round_timeout": 900,
+        # Passed into the isolated opencode.json per model (prevents OpenCode output truncation).
+        "context_limit": 131072,
+        "output_limit": 16384,
     },
     # Attempts in order. Escalation happens only on executable signals (gate, acceptance tests), never on a
     # model's opinion. "fresh" = start again from the base commit, with the previous diff and errors as context.

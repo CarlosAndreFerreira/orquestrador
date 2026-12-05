@@ -376,6 +376,47 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(st.run("r1")["status"], "crashed")
         self.assertEqual(st.tasks("r1")[0]["status"], "unsafe_stop")
 
+    def test_round_handoff_passes_worktree_diff_and_timeout_state(self):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        prompts = []
+
+        def fake_local(run_id, task, wt, model, prompt, n):
+            prompts.append((n, model, prompt))
+            if n == 1:
+                (wt / "m.py").write_text("def f():\n    return 99\n")
+                return "timeout", True
+            if n <= 3:
+                return "exit:0", True
+            (wt / "m.py").write_text("def f():\n    return 2\n")
+            return "exit:0", True
+
+        def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.HINT_SCHEMA:
+                return CloudResult(True, {"hint": "return 2", "restart": False}, "", 1.0)
+            return CloudResult(True, {"verdict": "APPROVE", "reasons": [], "probe": None}, "", 1.0)
+
+        eng.local_round = fake_local
+        orig = cloud.ask_json
+        cloud.ask_json = fake_ask
+        try:
+            st.add_run("r1", str(pf), str(repo))
+            res = eng.run("r1", plan_mod.load(pf, repo), repo)
+        finally:
+            cloud.ask_json = orig
+        self.assertEqual(res["t1"], "passed")
+        # Round 2 (same non-fresh step after timeout) sees timeout warning and partial diff.
+        self.assertNotIn("Worktree state:", prompts[0][2])
+        self.assertIn("timeout", prompts[1][2])
+        self.assertIn("Current worktree diff", prompts[1][2])
+        self.assertIn("return 99", prompts[1][2])
+        # Round 4 (fresh backup step) sees reset notice AND previous diff before reset.
+        self.assertIn("reset to the base commit", prompts[3][2])
+        self.assertIn("Previous attempt diff (before reset)", prompts[3][2])
+        self.assertIn("return 99", prompts[3][2])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -376,5 +376,38 @@ class McpTest(unittest.TestCase):
         self.assertTrue(bad["result"]["isError"])
 
 
+class OpenCodeIsolationTest(unittest.TestCase):
+    def test_oc_server_isolates_xdg_config_and_sets_output_limit(self):
+        from orq import opencode
+        root = Path(tempfile.mkdtemp(prefix="orq-oc-"))
+        srv = opencode.OcServer(root, 47999, sandboxed=True, models=("qwen4:35b-a3b",),
+                                output_limit=16384, context_limit=131072)
+        env = srv.env()
+        self.assertEqual(env["XDG_CONFIG_HOME"], str((root / "config").resolve()))
+        cfg_file = root / "config" / "opencode" / "opencode.json"
+        self.assertTrue(cfg_file.is_file())
+        data = json.loads(cfg_file.read_text())
+        self.assertEqual(data["mcp"], {})
+        model_cfg = data["provider"]["ollama"]["models"]["qwen4:35b-a3b"]
+        self.assertEqual(model_cfg["limit"], {"context": 131072, "output": 16384})
+
+        captured = []
+        orig_wrap = opencode.sandbox.wrap
+        opencode.sandbox.wrap = lambda cmd, rw=(), ro=(), no_network=False: captured.append((cmd, rw, ro)) or cmd
+        orig_popen = opencode.subprocess.Popen
+        class FakeProc:
+            pid = 1
+            def poll(self): return 1
+        opencode.subprocess.Popen = lambda *a, **k: FakeProc()
+        try:
+            with self.assertRaises(RuntimeError):
+                srv.start(wait=0.01)
+        finally:
+            opencode.sandbox.wrap = orig_wrap
+            opencode.subprocess.Popen = orig_popen
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][2], ())
+
+
 if __name__ == "__main__":
     unittest.main()

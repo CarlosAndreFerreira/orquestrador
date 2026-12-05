@@ -23,10 +23,15 @@ from orq.proc import group_alive, kill_group
 
 
 class OcServer:
-    def __init__(self, root: Path, port: int, sandboxed: bool = True, binds: tuple = ()):
+    def __init__(self, root: Path, port: int, sandboxed: bool = True, binds: tuple = (),
+                 models: tuple[str, ...] = (), output_limit: int = 16384, context_limit: int = 131072,
+                 ollama_url: str = "http://127.0.0.1:11434"):
         self.root, self.port = Path(root).resolve(), port
         self.url = f"http://127.0.0.1:{port}"
         self.sandboxed, self.binds = sandboxed, tuple(Path(b).resolve() for b in binds)
+        self.models = tuple(dict.fromkeys(m for m in models if m))
+        self.output_limit, self.context_limit = int(output_limit), int(context_limit)
+        self.ollama_url = ollama_url.rstrip("/")
         self.proc: subprocess.Popen | None = None
         self.root.mkdir(parents=True, exist_ok=True)
         pw = self.root / "pw"
@@ -34,10 +39,30 @@ class OcServer:
             pw.touch(mode=0o600)
             pw.write_text(secrets.token_urlsafe(24))
         self.password = pw.read_text().strip()
+        self._write_config()
+
+    def _write_config(self) -> None:
+        """Write an isolated minimal opencode.json so host MCPs/settings never leak into executor runs."""
+        cfg_dir = self.root / "config" / "opencode"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        cfg: dict = {"$schema": "https://opencode.ai/config.json", "mcp": {}}
+        if self.models:
+            cfg["provider"] = {
+                "ollama": {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "name": "Ollama (Local)",
+                    "options": {"baseURL": f"{self.ollama_url}/v1"},
+                    "models": {
+                        m: {"name": m, "limit": {"context": self.context_limit, "output": self.output_limit}}
+                        for m in self.models
+                    },
+                }
+            }
+        (cfg_dir / "opencode.json").write_text(json.dumps(cfg, indent=2))
 
     def env(self) -> dict:
         e = dict(os.environ, OPENCODE_PASSWORD=self.password, OPENCODE_SERVER_PASSWORD=self.password)
-        for k in ("DATA", "STATE", "CACHE"):
+        for k in ("DATA", "STATE", "CACHE", "CONFIG"):
             d = self.root / k.lower()
             d.mkdir(parents=True, exist_ok=True)
             e[f"XDG_{k}_HOME"] = str(d)
@@ -46,9 +71,9 @@ class OcServer:
     def start(self, wait: float = 30) -> None:
         cmd = ["opencode", "serve", "--hostname", "127.0.0.1", "--port", str(self.port)]
         if self.sandboxed:
-            cmd = sandbox.wrap(cmd, rw=(self.root, *self.binds), ro=(Path.home() / ".config/opencode",))
-        log = open(self.root / "serve.log", "a")
-        self.proc = subprocess.Popen(cmd, env=self.env(), stdout=log, stderr=log, start_new_session=True)
+            cmd = sandbox.wrap(cmd, rw=(self.root, *self.binds))
+        with open(self.root / "serve.log", "a") as log:
+            self.proc = subprocess.Popen(cmd, env=self.env(), stdout=log, stderr=log, start_new_session=True)
         end = time.time() + wait
         while time.time() < end:
             try:
