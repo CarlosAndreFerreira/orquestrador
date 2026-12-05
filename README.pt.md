@@ -41,6 +41,22 @@ plan.json ──▶ orq (máquina de estados, SQLite)
 - **Espaços de trabalho:** cada tarefa trabalha num clone independente (`git clone --no-hardlinks`, sem
   remote), e não num `git worktree`: o `.git` de um worktree aponta para o teu repositório, que o sandbox
   esconde. O orq traz um resultado aprovado para o branch `orq/<run>/<tarefa>` do teu repositório.
+- **Tarefas que dependem de outras:** uma tarefa com `"depends_on": ["a", "b"]` parte dos resultados de `a` e
+  `b`, e não do commit base do plano. Parte do commit da primeira, com as outras juntas por merge. Por isso, o
+  branch dela tem também os commits dessas tarefas (branches empilhados), e o diff, a revisão e os recomeços
+  medem-se a partir desse ponto.
+  - Só corre se todas as tarefas de que depende tiverem **passado**.
+  - Se não passaram, ou se os resultados delas não se juntarem por merge, fica `blocked` sem gastar nenhuma
+    volta.
+  - Sem `depends_on`, todas as tarefas partem do commit base. Uma tarefa que precisa do código de outra falharia
+    então por uma razão que não consegue resolver, depois de subir a escada toda. Isto aconteceu a 2026-12-05,
+    na corrida `20261205-215520-77a3`.
+- **O que o executor recebe quando os testes escondidos falham:** só os nomes dos testes que falharam, nunca
+  as asserções nem os valores esperados.
+  - Lê a saída do unittest, do pytest e do `cargo test`.
+  - Se os testes escondidos não compilarem com o código, recebe as linhas de erro do compilador. Essas linhas
+    dizem o que falta, como uma função ou um campo.
+  - Com `acceptance_feedback = "full"` recebe a saída toda, e com `"none"` não recebe nada.
 - **Executores (escolha do utilizador, 2026-12-05):**
   - o `qwen4:35b-a3b` é o primário;
   - o `kat-coder:35b` é o backup;
@@ -87,7 +103,12 @@ O `doctor` verifica as ferramentas, os modelos configurados no Ollama, o sandbox
 
 1. **Escreve um plano.** Para cada tarefa, indica o objetivo, os critérios, os comandos do gate e,
    opcionalmente, testes de aceitação escondidos numa pasta **fora** do repositório. Ver
-   `examples/plan.example.json`.
+   `examples/plan.example.json`. Se uma tarefa precisar do código de uma tarefa anterior, indica essa tarefa
+   em `depends_on`. Só são aceites tarefas anteriores do mesmo plano:
+
+   ```json
+   {"id": "app-licenca", "depends_on": ["core-licenca"], "goal": "...", "gate": ["cargo test -p at-app"]}
+   ```
 2. **Corre o plano:**
 
    ```bash
@@ -98,7 +119,8 @@ O `doctor` verifica as ferramentas, os modelos configurados no Ollama, o sandbox
    ```
 
 3. **Vê o resultado.** Cada tarefa que passa é um commit no branch `orq/<run>/<tarefa>`. O orq nunca faz
-   merge: és tu que decides.
+   merge: és tu que decides. O branch de uma tarefa dependente tem também os commits das tarefas de que
+   depende, por isso fazer merge dele traz esses commits também.
 
 ### A partir do Claude Code, do Antigravity ou do telemóvel
 

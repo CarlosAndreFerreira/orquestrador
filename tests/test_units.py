@@ -333,6 +333,69 @@ class PlanTest(unittest.TestCase):
         p.write_text(json.dumps({"title": "x", "tasks": [{"id": "t1", "goal": "do it", "gate": ["true"]}]}))
         self.assertEqual(plan.load(p, repo).tasks[0].id, "t1")
 
+    def _plan(self, tasks):
+        repo = git_repo({"a.py": ""})
+        p = repo.parent / f"{repo.name}-plan.json"
+        p.write_text(json.dumps({"tasks": [{"goal": "g", "gate": ["true"], **t} for t in tasks]}))
+        return p, repo
+
+    def test_depends_on_is_read(self):
+        p, repo = self._plan([{"id": "a"}, {"id": "b"}, {"id": "c", "depends_on": ["a", "b"]}])
+        self.assertEqual([t.depends_on for t in plan.load(p, repo).tasks], [[], [], ["a", "b"]])
+
+    def test_depends_on_must_name_an_earlier_task(self):
+        for deps in (["zz"], ["b"], ["a", "a"], "a"):     # unknown, itself or later, duplicate, not a list
+            p, repo = self._plan([{"id": "a"}, {"id": "b", "depends_on": deps}, {"id": "c"}])
+            if deps == ["b"]:
+                p, repo = self._plan([{"id": "a", "depends_on": ["b"]}, {"id": "b"}])
+            with self.assertRaises(ValueError, msg=str(deps)):
+                plan.load(p, repo)
+        p, repo = self._plan([{"id": "a", "depends_on": ["a"]}])
+        with self.assertRaises(ValueError):
+            plan.load(p, repo)
+
+
+class FailureSummaryTest(unittest.TestCase):
+    def summary(self, out):
+        from orq.engine import failure_summary
+        return failure_summary("acceptance", out, "summary")
+
+    def test_unittest_and_pytest_names(self):
+        self.assertIn("test_x (h.H.test_x)", self.summary("FAIL: test_x (h.H.test_x)\n----\nAssertionError: 1 != 2"))
+        s = self.summary("tests/test_a.py F\nFAILED tests/test_a.py::test_b - AssertionError: assert 1 == 2\n")
+        self.assertIn("tests/test_a.py::test_b", s)
+        self.assertNotIn("assert 1 == 2", s)
+
+    def test_cargo_test_names_without_assertions(self):
+        out = ("running 3 tests\ntest licenca::ok ... ok\ntest licenca::expira_no_fim_do_ano ... FAILED\n"
+               "test hidden_f10::bloqueia_escritas ... FAILED\n\nfailures:\n\n---- licenca::expira_no_fim_do_ano "
+               "stdout ----\nthread 'licenca::expira_no_fim_do_ano' panicked at src/x.rs:9:5:\n"
+               "assertion `left == right` failed\n  left: 2026\n right: 2027\n")
+        s = self.summary(out)
+        self.assertIn("licenca::expira_no_fim_do_ano", s)
+        self.assertIn("hidden_f10::bloqueia_escritas", s)
+        self.assertNotIn("licenca::ok", s)
+        self.assertNotIn("2027", s)                         # the expected value stays hidden
+
+    def test_cargo_compile_errors_are_reported(self):
+        out = ("   Compiling at-app v0.1.0\n"
+               "error[E0599]: no function or associated item named `generate` found for struct `Key256` "
+               "in the current scope\n  --> tests/hidden_acc_f10.rs:12:23\n   |\n"
+               "error: could not compile `at-app` (test \"hidden_acc_f10\") due to 1 previous error\n")
+        s = self.summary(out)
+        self.assertIn("do not compile", s)
+        self.assertIn("error[E0599]: no function or associated item named `generate`", s)
+        self.assertNotIn("could not compile", s)            # cargo's closing line adds nothing
+
+    def test_nothing_recognised(self):
+        self.assertIn("see the criteria", self.summary("something went wrong\n"))
+
+    def test_other_modes_unchanged(self):
+        from orq.engine import failure_summary
+        self.assertIn("panicked", failure_summary("acceptance", "test a ... FAILED\npanicked", "full"))
+        self.assertNotIn("a", failure_summary("acceptance", "test zz ... FAILED", "none").split(".")[0][-3:])
+        self.assertTrue(failure_summary("gate", "error[E0599]: x", "summary").startswith("gate failed:"))
+
 
 class CloudParseTest(unittest.TestCase):
     def test_agy_errors_are_reported(self):

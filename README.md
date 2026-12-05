@@ -40,6 +40,20 @@ plan.json ──▶ orq (state machine, SQLite)
 - **Workspaces:** each task works in an independent clone (`git clone --no-hardlinks`, no remote), not a
   `git worktree`: a worktree's `.git` points into your repository, which the sandbox hides. orq fetches a
   passed result into branch `orq/<run>/<task>` of your repository.
+- **Tasks that build on each other:** a task with `"depends_on": ["a", "b"]` starts from the results of `a` and
+  `b` (the first one's commit, with the others merged in), not from the plan base. Its branch therefore holds
+  their commits too (stacked branches), and its diff, review and resets are measured from that starting point.
+  - It runs only if every task it depends on **passed**.
+  - Otherwise, or if their results do not merge, it ends as `blocked` without spending a single round.
+  - Without `depends_on`, every task starts from the plan base. A task that needs another task's code would then
+    fail for a reason it cannot fix, after the whole ladder. This happened on 2026-12-05 in run
+    `20261205-215520-77a3`.
+- **What the executor hears when hidden tests fail:** only the names of the failing tests, never the
+  assertions or expected values.
+  - It reads unittest, pytest and `cargo test` output.
+  - If the hidden tests do not compile against the code, it gets the compiler's error lines instead. They name
+    what is missing, such as a function or a field.
+  - With `acceptance_feedback = "full"` it gets the whole output, and with `"none"` nothing.
 - **Executors (the user's choice, 2026-12-05):**
   - `qwen4:35b-a3b` is the primary;
   - `kat-coder:35b` is the backup;
@@ -84,7 +98,12 @@ bin/orq doctor
 ## Use
 
 1. **Write a plan.** For each task, give the goal, the criteria, the gate commands, and optionally hidden
-   acceptance tests in a folder **outside** the repository. See `examples/plan.example.json`.
+   acceptance tests in a folder **outside** the repository. See `examples/plan.example.json`. If a task needs
+   the code of an earlier task, list that task in `depends_on`. Only earlier tasks of the same plan are allowed:
+
+   ```json
+   {"id": "app-licence", "depends_on": ["core-licence"], "goal": "...", "gate": ["cargo test -p at-app"]}
+   ```
 2. **Run it:**
 
    ```bash
@@ -95,7 +114,8 @@ bin/orq doctor
    ```
 
 3. **Look at the result.** Each passed task is one commit on branch `orq/<run>/<task>`. orq never merges.
-   You decide.
+   You decide. The branch of a dependent task also holds its dependencies' commits, so merging it brings them
+   too.
 
 ### From Claude Code, Antigravity or your phone
 

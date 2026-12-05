@@ -18,6 +18,9 @@ class Task:
     acceptance_dir: Path | None = None
     acceptance_cmd: str | None = None
     files: list[str] = field(default_factory=list)
+    # Earlier tasks of the same plan this one builds on: it starts from their results (merged), not from the
+    # plan base, and it is not run unless they all passed.
+    depends_on: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -33,7 +36,7 @@ def load(path: str | Path, repo: Path) -> Plan:
     d = json.loads(path.read_text())
     if not isinstance(d.get("tasks"), list) or not d["tasks"]:
         raise ValueError("plan: 'tasks' must be a non-empty list")
-    tasks, seen = [], set()
+    tasks, seen, done = [], set(), set()
     for t in d["tasks"]:
         tid = str(t.get("id", ""))
         if not ID_RE.match(tid) or tid in seen:
@@ -54,6 +57,13 @@ def load(path: str | Path, repo: Path) -> Plan:
                                  "or the executor sees them")
             if not acc.get("command"):
                 raise ValueError(f"plan: task {tid}: acceptance needs a 'command'")
+        deps = t.get("depends_on") or []
+        if not isinstance(deps, list) or len(set(map(str, deps))) != len(deps):
+            raise ValueError(f"plan: task {tid}: 'depends_on' must be a list of distinct task ids")
+        for dep in map(str, deps):
+            if dep not in done:     # earlier tasks only: this also rules out cycles and self-dependencies
+                raise ValueError(f"plan: task {tid} depends on {dep!r}, which is not an earlier task of this plan")
         tasks.append(Task(tid, t["goal"].strip(), [str(c) for c in t.get("criteria", [])], [str(g) for g in gate],
-                          acc_dir, acc.get("command"), [str(f) for f in t.get("files", [])]))
+                          acc_dir, acc.get("command"), [str(f) for f in t.get("files", [])], [str(d) for d in deps]))
+        done.add(tid)
     return Plan(str(d.get("title", path.stem)), str(d.get("base", "HEAD")), tasks, path)

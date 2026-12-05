@@ -1,7 +1,9 @@
 """Runs a plan: for each task, climb the ladder until the deterministic checks pass, then review and commit.
 
-Task states: pending -> running -> passed | needs_human | failed | invalid_acceptance | unsafe_stop.
-Nothing is merged into the user's branches: each passed task is a commit on branch orq/<run>/<task>.
+Task states: pending -> running -> passed | needs_human | failed | invalid_acceptance | unsafe_stop, or
+pending -> blocked (a task it depends on did not pass, or their results could not be merged).
+Nothing is merged into the user's branches: each passed task is a commit on branch orq/<run>/<task>. A task with
+`depends_on` starts from its dependencies' results, so its branch also holds their commits (stacked branches).
 """
 from __future__ import annotations
 
@@ -89,9 +91,39 @@ def failure_summary(stage: str, output: str, feedback: str) -> str:
         return f"{stage} failed:\n{output[-3000:]}"
     if feedback == "none":
         return "Hidden acceptance tests failed. Re-read the criteria, especially edge cases."
-    names = re.findall(r"^(?:FAIL|ERROR): (\S+)", output, re.M)
-    return "Hidden acceptance tests failed: " + (", ".join(names[:10]) or "see the criteria") + \
-           ". Re-read the criteria, especially edge cases."
+    names = failing_test_names(output)
+    if names:
+        return "Hidden acceptance tests failed: " + ", ".join(names[:10]) + \
+               ". Re-read the criteria, especially edge cases."
+    errors = compile_errors(output)
+    if errors:
+        # The hidden tests call an API the code does not have (or has with another signature). The message names
+        # what is missing, which is part of the specification; it holds no expected values.
+        return ("Hidden acceptance tests do not compile against your code:\n" + "\n".join(errors) +
+                "\nRe-read the criteria: names, signatures and types must match them exactly.")
+    return "Hidden acceptance tests failed: see the criteria. Re-read the criteria, especially edge cases."
+
+
+# Names of failing tests, without assertion text or expected values: unittest ("FAIL: test_x (mod.Cls.test_x)"),
+# pytest ("FAILED tests/test_a.py::test_b - AssertionError ...") and cargo test ("test mod::name ... FAILED").
+_TEST_NAME_RES = (re.compile(r"^(?:FAIL|ERROR): (.+?)\s*$", re.M),
+                  re.compile(r"^FAILED (\S+)", re.M),
+                  re.compile(r"^test (\S+) \.\.\. FAILED\s*$", re.M))
+_COMPILE_ERROR_RE = re.compile(r"^error(?:\[E\d+\])?: .+$", re.M)
+
+
+def failing_test_names(output: str) -> list[str]:
+    names: list[str] = []
+    for rx in _TEST_NAME_RES:
+        names += [n for n in rx.findall(output) if n not in names]
+    return names
+
+
+def compile_errors(output: str, limit: int = 5, width: int = 200) -> list[str]:
+    """cargo/rustc error lines, without cargo's closing "could not compile" summary."""
+    lines = [m.group(0).strip() for m in _COMPILE_ERROR_RE.finditer(output)]
+    lines = [ln for ln in lines if not ln.startswith(("error: could not compile", "error: aborting due to"))]
+    return [ln[:width] for ln in dict.fromkeys(lines)][:limit]
 
 
 class Engine:
@@ -295,17 +327,47 @@ class Engine:
         return "needs_human", reasons + ["SUSPECT without a confirming probe"]
 
     # ---------------------------------------------------------------- one task
+    def stack(self, repo: Path, wt: Path, run_id: str, task: Task) -> str:
+        """Move the clone onto the results of the tasks it depends on: the first dependency's commit, with the
+        others merged in. Returns the new base commit (diffs, review, resets and handoffs are measured from it,
+        so each task is judged only on its own change). Raises RuntimeError if the results do not merge."""
+        shas = []
+        for dep in task.depends_on:
+            ref = f"refs/heads/orq/{run_id}/{dep}"
+            self.git(wt, "fetch", "--quiet", "--no-tags", str(repo), ref)
+            shas.append(self.git(wt, "rev-parse", "FETCH_HEAD"))
+        self.git(wt, "reset", "--hard", "--quiet", shas[0])
+        for dep, sha in zip(task.depends_on[1:], shas[1:], strict=True):
+            r = subprocess.run(["git", "-C", str(wt), "merge", "--no-edit", "--quiet", "-m",
+                                f"orq: {task.id}: start from {', '.join(task.depends_on)}", sha],
+                               capture_output=True, text=True)
+            if r.returncode:
+                self.git(wt, "merge", "--abort", check=False)
+                raise RuntimeError(f"the result of {dep} does not merge with the others: "
+                                   f"{(r.stdout + r.stderr).strip()[:300]}")
+        return self.git(wt, "rev-parse", "HEAD")
+
     def run_task(self, run_id: str, plan: Plan, task: Task, repo: Path, base: str) -> str:
         st, cfg = self.state, self.cfg
-        if task.acceptance_dir:
-            c = verify.acceptance_fails_on_base(repo, base, task.acceptance_dir, task.acceptance_cmd, self.sandboxed)
-            if not c.ok:
-                st.set_task(run_id, task.id, "invalid_acceptance", reason="acceptance tests pass on the base commit")
-                return "invalid_acceptance"
         branch = f"orq/{run_id}/{task.id}"
         wt = Path(cfg["paths"]["state"]) / "runs" / run_id / "worktrees" / task.id
         self.workspace(repo, wt, base, branch)
-        st.set_task(run_id, task.id, "running", branch=branch, worktree=str(wt))
+        if task.depends_on:
+            try:
+                base = self.stack(repo, wt, run_id, task)
+            except RuntimeError as e:
+                st.set_task(run_id, task.id, "blocked", depends_on=task.depends_on, reason=str(e))
+                self.cleanup(repo, wt)
+                return "blocked"
+        if task.acceptance_dir:
+            # Checked in the clone: a merged base exists only there.
+            c = verify.acceptance_fails_on_base(wt, base, task.acceptance_dir, task.acceptance_cmd, self.sandboxed)
+            if not c.ok:
+                st.set_task(run_id, task.id, "invalid_acceptance", reason="acceptance tests pass on the base commit")
+                self.cleanup(repo, wt)
+                return "invalid_acceptance"
+        st.set_task(run_id, task.id, "running", branch=branch, worktree=str(wt), base=base,
+                    depends_on=task.depends_on)
         history, hint, handoff, author, escalated, n = [], None, None, None, False, 0
         last_handoff = None
         skill = cfg["skills"].get("execute", "")
@@ -364,7 +426,8 @@ class Engine:
         if status != "failed":
             self.git(wt, "add", "-A")
             self.git(wt, "commit", "-q", "--allow-empty", "-m", f"orq: {task.id}: {task.goal.splitlines()[0][:60]}",
-                     "-m", f"Plan: {plan.title}\nAuthor model: {author}\nRisk: {level}\nReview: {verdict}")
+                     "-m", f"Plan: {plan.title}\nAuthor model: {author}\nRisk: {level}\nReview: {verdict}" +
+                     (f"\nDepends on: {', '.join(task.depends_on)}" if task.depends_on else ""))
             branch = f"orq/{run_id}/{task.id}"
             self.git(repo, "fetch", "--quiet", "--no-tags", str(wt), f"{branch}:{branch}")
         self.state.set_task(run_id, task.id, status, author=author, risk=level, review=verdict, reasons=reasons,
@@ -386,6 +449,14 @@ class Engine:
         results = {}
         try:
             for t in plan.tasks:
+                # A task that builds on another is run only on a passed result: needs_human, failed or blocked
+                # dependencies would make it fail for a reason it cannot fix, at the cost of a whole ladder.
+                unmet = [f"{d} ({results.get(d)})" for d in t.depends_on if results.get(d) != "passed"]
+                if unmet:
+                    self.state.set_task(run_id, t.id, "blocked", depends_on=t.depends_on,
+                                        reason="depends on " + ", ".join(unmet))
+                    results[t.id] = "blocked"
+                    continue
                 results[t.id] = self.run_task(run_id, plan, t, repo, base)
             status = "done"
         except Exception as e:
@@ -400,11 +471,12 @@ class Engine:
 
 def render_report(state: State, run_id: str, plan: Plan, base: str) -> str:
     lines = [f"# orq run {run_id}: {plan.title}", "", f"Base: `{base[:12]}`", "",
-             "| Task | Status | Author | Risk | Review | Branch |", "|---|---|---|---|---|---|"]
+             "| Task | Status | Author | Risk | Review | Starts from | Branch |", "|---|---|---|---|---|---|---|"]
     for t in state.tasks(run_id):
         d = t["detail"]
+        start = ", ".join(d["depends_on"]) if d.get("depends_on") else "base"
         lines.append(f"| {t['task_id']} | {t['status']} | {t['author'] or ''} | {d.get('risk', '')} | "
-                     f"{d.get('review', '')} | `{t['branch'] or ''}` |")
+                     f"{d.get('review', '')} | {start} | `{t['branch'] or ''}` |")
     ev = state.events(run_id)
     tin, tout = sum(e["tokens_in"] for e in ev), sum(e["tokens_out"] for e in ev)
     lines += ["", f"Events: {len(ev)}. Tokens in/out: {tin}/{tout}. "

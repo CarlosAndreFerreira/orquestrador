@@ -418,5 +418,100 @@ class EngineTest(unittest.TestCase):
         self.assertIn("return 99", prompts[3][2])
 
 
+class DependsOnTest(unittest.TestCase):
+    """Tasks that build on earlier tasks of the same plan start from their results, not from the plan base."""
+
+    def run_plan(self, tasks, behaviour):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-d-"))
+        repo, _pf, cfg = setup(tmp)
+        for name, body in {"g": "from g import g\n    def test(self): self.assertEqual(g(), 3)",
+                           "h": "from h import h\n    def test(self): self.assertEqual(h(), 5)",
+                           "k": "from k import k\n    def test(self): self.assertEqual(k(), 8)"}.items():
+            d = tmp / f"acc-{name}" / "tests"
+            d.mkdir(parents=True)
+            imp, test = body.split("\n", 1)
+            (d / f"test_hidden_{name}.py").write_text(f"import unittest\n{imp}\nclass H(unittest.TestCase):\n{test}\n")
+        acc = {"m": tmp / "acc", "g": tmp / "acc-g", "h": tmp / "acc-h", "k": tmp / "acc-k"}
+        pf = tmp / "plan.json"
+        hidden = "python3 -m unittest discover -s tests -p 'test_hidden*.py'"
+        pf.write_text(json.dumps({"title": "stack", "tasks": [
+            {"id": tid, "goal": f"task {tid}", "gate": ["python3 -m unittest discover -s tests"],
+             "acceptance": {"dir": str(acc[a]), "command": hidden},
+             **({"depends_on": deps} if deps else {})} for tid, a, deps in tasks]}))
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        rounds = []
+
+        def fake_local(run_id, task, wt, model, prompt, n):
+            rounds.append(task.id)
+            behaviour(task.id, wt)
+            return "exit:0", True
+
+        def no_cloud(*a, **k):
+            return CloudResult(False, None, "", 0.0, error="usage limit reached")
+
+        eng.local_round = fake_local
+        orig = (cloud.ask_json, cloud.execute)
+        cloud.ask_json, cloud.execute = no_cloud, no_cloud
+        try:
+            st.add_run("r1", str(pf), str(repo))
+            res = eng.run("r1", plan_mod.load(pf, repo), repo)
+        finally:
+            cloud.ask_json, cloud.execute = orig
+        return res, rounds, st, repo
+
+    @staticmethod
+    def write(task_id, wt):
+        files = {"t1": ("m.py", "def f():\n    return 2\n"),
+                 "t2": ("g.py", "from m import f\n\ndef g():\n    return f() + 1\n"),   # 3 only on top of t1
+                 "t3": ("h.py", "def h():\n    return 5\n"),
+                 "t4": ("k.py", "from g import g\nfrom h import h\n\ndef k():\n    return g() + h()\n")}
+        name, body = files[task_id]
+        (wt / name).write_text(body)
+
+    def test_dependent_task_builds_on_the_earlier_result(self):
+        res, rounds, st, repo = self.run_plan([("t1", "m", None), ("t2", "g", ["t1"])], self.write)
+        self.assertEqual(res, {"t1": "passed", "t2": "passed"})
+        self.assertEqual(rounds, ["t1", "t2"])               # t2 passed in one round: f() already returned 2
+        r = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", "orq/r1/t1", "orq/r1/t2"])
+        self.assertEqual(r.returncode, 0, "t2's branch must contain t1's commit")
+        t2 = {t["task_id"]: t for t in st.tasks("r1")}["t2"]
+        self.assertEqual(t2["detail"]["depends_on"], ["t1"])
+
+    def test_task_with_several_dependencies_starts_from_all_of_them(self):
+        tasks = [("t1", "m", None), ("t2", "g", ["t1"]), ("t3", "h", None), ("t4", "k", ["t2", "t3"])]
+        res, rounds, _st, repo = self.run_plan(tasks, self.write)
+        self.assertEqual(res, {"t1": "passed", "t2": "passed", "t3": "passed", "t4": "passed"})
+        self.assertEqual(rounds, ["t1", "t2", "t3", "t4"])
+        for dep in ("t1", "t2", "t3"):
+            r = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", f"orq/r1/{dep}", "orq/r1/t4"])
+            self.assertEqual(r.returncode, 0, dep)
+
+    def test_dependent_task_is_blocked_when_a_dependency_fails(self):
+        def behaviour(task_id, wt):
+            if task_id != "t1":                              # t1 never gets f() to return 2
+                self.write(task_id, wt)
+        res, rounds, st, _repo = self.run_plan([("t1", "m", None), ("t2", "g", ["t1"]), ("t3", "h", None)],
+                                               behaviour)
+        self.assertEqual(res, {"t1": "failed", "t2": "blocked", "t3": "passed"})
+        self.assertNotIn("t2", rounds)                       # no model time spent on a task that cannot pass
+        t2 = {t["task_id"]: t for t in st.tasks("r1")}["t2"]
+        self.assertIn("t1", t2["detail"]["reason"])
+        self.assertIn("failed", t2["detail"]["reason"])
+
+    def test_dependencies_that_do_not_merge_block_the_task(self):
+        def behaviour(task_id, wt):
+            if task_id == "t2":                              # same line as t1, written differently: a conflict
+                (wt / "m.py").write_text("def f():\n    return 1 + 1\n")
+            else:
+                self.write(task_id, wt)
+        tasks = [("t1", "m", None), ("t2", "m", None), ("t3", "g", ["t1", "t2"])]
+        res, rounds, st, _repo = self.run_plan(tasks, behaviour)
+        self.assertEqual(res, {"t1": "passed", "t2": "passed", "t3": "blocked"})
+        self.assertNotIn("t3", rounds)
+        t3 = {t["task_id"]: t for t in st.tasks("r1")}["t3"]
+        self.assertIn("does not merge", t3["detail"]["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()
