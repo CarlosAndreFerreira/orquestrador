@@ -32,7 +32,7 @@ def family(cfg: dict, author: str) -> str:
     """Family of an agent or model name, by the longest matching prefix in [families]."""
     name = author.lower()
     best = ""
-    for prefix, fam in cfg["families"].items():
+    for prefix in cfg["families"]:
         if name.startswith(prefix.lower()) and len(prefix) > len(best):
             best = prefix
     return cfg["families"][best] if best else name.split(":")[0]

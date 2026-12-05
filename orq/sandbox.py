@@ -8,7 +8,6 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-
 # Set once from the config by the engine/CLI: toolchains the agents and checks need (e.g. ~/.cargo, ~/.rustup
 # read-only, a shared build cache read-write) and environment variables (e.g. CARGO_NET_OFFLINE=true).
 EXTRA = {"ro": (), "rw": (), "env": {}}

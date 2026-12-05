@@ -1,8 +1,6 @@
 """Unit tests. No GPU, no cloud: models and CLIs are replaced by fakes. Run: python3 -m unittest -v"""
 import copy
 import json
-import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,9 +10,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from orq import config, mcp, plan, policy, proc, sandbox, verify  # noqa: E402
-from orq.opencode import LoopDetector, tool_calls  # noqa: E402
-from orq.resources import GIB, MemoryManager  # noqa: E402
+from orq import config, mcp, plan, policy, proc, sandbox, verify
+from orq.opencode import LoopDetector, tool_calls
+from orq.resources import GIB, MemoryManager
 
 CFG = config.load(None) if False else copy.deepcopy(config.DEFAULTS)
 config.validate(CFG)
@@ -236,11 +234,13 @@ class VerifyTest(unittest.TestCase):
     def setUp(self):
         self.repo = git_repo({"m.py": "def f():\n    return 1\n",
                               "tests/test_m.py": "import unittest\nfrom m import f\n"
-                                                 "class T(unittest.TestCase):\n    def test(self): self.assertEqual(f(), 1)\n"})
+                                                 "class T(unittest.TestCase):\n"
+                                                 "    def test(self): self.assertEqual(f(), 1)\n"})
         self.acc = Path(tempfile.mkdtemp()) / "acc"
         (self.acc / "tests").mkdir(parents=True)
         (self.acc / "tests/test_hidden_m.py").write_text(
-            "import unittest\nfrom m import f\nclass H(unittest.TestCase):\n    def test(self): self.assertEqual(f() + 1, 3)\n")
+            "import unittest\nfrom m import f\nclass H(unittest.TestCase):\n"
+            "    def test(self): self.assertEqual(f() + 1, 3)\n")
         self.cmd = "python3 -m unittest discover -s tests -p 'test_hidden*.py'"
 
     def test_gate(self):
@@ -323,7 +323,8 @@ class CloudParseTest(unittest.TestCase):
         d = cloud._parse(json.dumps({"status": "SUCCESS", "response": "", "json_schema": {},
                                      "denied_actions": [{"action": "command", "display_name": "Bash"}]}), 1)
         self.assertFalse(d.ok); self.assertIn("Bash", d.error)
-        ok = cloud._parse(json.dumps({"status": "SUCCESS", "json_schema": {}, "structured_output": {"verdict": "APPROVE"}}), 1)
+        ok = cloud._parse(json.dumps({"status": "SUCCESS", "json_schema": {},
+                                      "structured_output": {"verdict": "APPROVE"}}), 1)
         self.assertTrue(ok.ok); self.assertEqual(ok.data["verdict"], "APPROVE")
 
 
@@ -333,7 +334,6 @@ class CliTest(unittest.TestCase):
         from orq import cli
         cmd = cli.worker_cmd("r1", "/x/c.toml")
         args = cmd[cmd.index("orq") + 1:]
-        ns = __import__("argparse").Namespace
         self.assertEqual(args, ["--config", "/x/c.toml", "_worker", "r1"])
         self.assertEqual(cli.worker_cmd("r1", None)[-2:], ["_worker", "r1"])
 
@@ -345,13 +345,15 @@ class McpTest(unittest.TestCase):
         init = mcp.handle(cfg, None, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertEqual(init["result"]["serverInfo"]["name"], "orq")
         self.assertIsNone(mcp.handle(cfg, None, {"jsonrpc": "2.0", "method": "notifications/initialized"}))
-        names = [t["name"] for t in mcp.handle(cfg, None, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]]
+        listed = mcp.handle(cfg, None, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        names = [t["name"] for t in listed["result"]["tools"]]
         self.assertIn("orq_run_start", names)
         st = mcp.handle(cfg, None, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                     "params": {"name": "orq_status", "arguments": {}}})
         self.assertEqual(json.loads(st["result"]["content"][0]["text"]), {"runs": []})
         bad = mcp.handle(cfg, None, {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
-                                     "params": {"name": "orq_run_start", "arguments": {"plan": "rel.json", "repo": "."}}})
+                                     "params": {"name": "orq_run_start",
+                                                "arguments": {"plan": "rel.json", "repo": "."}}})
         self.assertTrue(bad["result"]["isError"])
 
 

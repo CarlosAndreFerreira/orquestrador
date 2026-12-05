@@ -8,8 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from orq import cloud, stream  # noqa: E402
-from orq.opencode import LoopDetector  # noqa: E402
+from orq import cloud, stream
+from orq.opencode import LoopDetector
 
 FAKE = Path(__file__).resolve().parent / "fixtures" / "fake_agent.py"
 

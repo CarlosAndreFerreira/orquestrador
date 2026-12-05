@@ -118,7 +118,9 @@ def claude_json(prompt: str, schema: dict, model: str, cwd: Path, timeout: float
     home = Path.home()
     r = proc.run(_wrap(cmd, rw=(home / ".claude", home / ".claude.json"), ro=(cwd,), sandboxed=sandboxed),
                  cwd=cwd, timeout=timeout, env=_claude_env())
-    return _parse(r.output, r.seconds) if r.status != "timeout" else CloudResult(False, None, "", r.seconds, error="timeout")
+    if r.status == "timeout":
+        return CloudResult(False, None, "", r.seconds, error="timeout")
+    return _parse(r.output, r.seconds)
 
 
 def _supervised(agent: str, cmd: list[str], worktree: Path, timeout: float, supervisor: dict | None,
@@ -156,7 +158,9 @@ def agy_json(prompt: str, schema: dict, cwd: Path, timeout: float = 900, sandbox
     home = Path.home()
     r = proc.run(_wrap(cmd, rw=(home / ".gemini",), ro=(cwd,), sandboxed=sandboxed),
                  cwd=cwd, timeout=timeout)
-    return _parse(r.output, r.seconds) if r.status != "timeout" else CloudResult(False, None, "", r.seconds, error="timeout")
+    if r.status == "timeout":
+        return CloudResult(False, None, "", r.seconds, error="timeout")
+    return _parse(r.output, r.seconds)
 
 
 def agy_execute(prompt: str, worktree: Path, timeout: float = 1200, sandboxed: bool = True,
@@ -231,7 +235,8 @@ def openrouter_json(prompt: str, schema: dict, model: str, timeout: float = 300,
     except (KeyError, IndexError, ValueError):
         return CloudResult(False, None, str(d)[:500], secs, int(usage.get("prompt_tokens", 0)),
                            int(usage.get("completion_tokens", 0)), error="openrouter: no JSON answer")
-    return CloudResult(True, data, text, secs, int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0)))
+    return CloudResult(True, data, text, secs, int(usage.get("prompt_tokens", 0)),
+                       int(usage.get("completion_tokens", 0)))
 
 
 def ask_json(agent: str, prompt: str, schema: dict, model: str, cwd: Path, read_only_tools: bool,

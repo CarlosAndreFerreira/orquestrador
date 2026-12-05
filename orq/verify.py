@@ -99,8 +99,9 @@ def diff_stats(worktree: Path, base: str) -> tuple[int, list[tuple[str, str]], s
     fields = ns.split("\0")[:-1]                       # "M\0path\0D\0path\0" -> [M, path, D, path]
     num = subprocess.run(g + ["diff", "--cached", "--numstat", base], capture_output=True, text=True).stdout
     patch = subprocess.run(g + ["diff", "--cached", base], capture_output=True, text=True).stdout
-    lines = sum(int(a) + int(b) for a, b, *_ in (l.split("\t") for l in num.splitlines()) if a.isdigit() and b.isdigit())
-    pairs = list(zip(fields[0::2], fields[1::2]))
+    lines = sum(int(a) + int(b) for a, b, *_ in (l.split("\t") for l in num.splitlines())
+                if a.isdigit() and b.isdigit())
+    pairs = list(zip(fields[0::2], fields[1::2], strict=False))
     return lines, pairs, patch
 
 

@@ -9,11 +9,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from orq import cloud, config, plan as plan_mod, sandbox  # noqa: E402
-from orq.cloud import CloudResult  # noqa: E402
-from orq.engine import Engine  # noqa: E402
-from orq.state import State  # noqa: E402
-from test_units import git_repo  # noqa: E402
+from test_units import git_repo
+
+from orq import cloud, config, sandbox
+from orq import plan as plan_mod
+from orq.cloud import CloudResult
+from orq.engine import Engine
+from orq.state import State
 
 
 class FakeMem:
@@ -24,7 +26,8 @@ class FakeMem:
 def setup(tmp: Path):
     repo = git_repo({"m.py": "def f():\n    return 1\n",
                      "tests/test_m.py": "import unittest\nfrom m import f\n"
-                                        "class T(unittest.TestCase):\n    def test(self): self.assertIsInstance(f(), int)\n"})
+                                        "class T(unittest.TestCase):\n"
+                                        "    def test(self): self.assertIsInstance(f(), int)\n"})
     acc = tmp / "acc" / "tests"
     acc.mkdir(parents=True)
     (acc / "test_hidden_m.py").write_text("import unittest\nfrom m import f\n"
@@ -33,7 +36,8 @@ def setup(tmp: Path):
     pf.write_text(json.dumps({"title": "make f return 2", "tasks": [{
         "id": "t1", "goal": "Make f() return 2", "criteria": ["f() returns 2"],
         "gate": ["python3 -m unittest discover -s tests"],
-        "acceptance": {"dir": str(tmp / "acc"), "command": "python3 -m unittest discover -s tests -p 'test_hidden*.py'"}}]}))
+        "acceptance": {"dir": str(tmp / "acc"),
+                       "command": "python3 -m unittest discover -s tests -p 'test_hidden*.py'"}}]}))
     cfg = copy.deepcopy(config.DEFAULTS)
     cfg["paths"]["state"] = str(tmp / "state")
     cfg["sandbox"]["enabled"] = sandbox.available()
@@ -72,7 +76,8 @@ class EngineTest(unittest.TestCase):
                 calls.append(("advisor:" + agent, False))
                 return CloudResult(True, {"hint": "f must return exactly 2", "restart": False}, "", 1.0)
             calls.append(("review:" + agent, False))
-            return CloudResult(True, {"verdict": review, "reasons": ["ok"], "probe": "false" if review == "SUSPECT" else None}, "", 1.0)
+            probe = "false" if review == "SUSPECT" else None
+            return CloudResult(True, {"verdict": review, "reasons": ["ok"], "probe": probe}, "", 1.0)
 
         def fake_execute(agent, prompt, model, wt, sandboxed=True, supervisor=None):
             calls.append(("cloud:" + agent, False))

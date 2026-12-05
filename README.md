@@ -147,4 +147,6 @@ data in that file: the ladder, review rules, budgets, memory limits, supervisor 
 | Lessons into the AQP playbook | **Not built**; failures are recorded as events in orq's state |
 | Long-running daemon | Not needed yet: detached worker processes and SQLite state |
 
-Run the tests: `python3 -m unittest discover -s tests -v`
+Run the tests: `python3 -m unittest discover -s tests -v` (or `python3 -m pytest`). Lint: `ruff check .` (rules in
+`pyproject.toml`). CI (`.github/workflows/ci.yml`) runs both on every push to `main` and on pull requests, on
+Python 3.11–3.14, with bubblewrap installed so the sandbox tests run too.

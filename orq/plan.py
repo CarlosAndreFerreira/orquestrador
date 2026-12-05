@@ -50,7 +50,8 @@ def load(path: str | Path, repo: Path) -> Plan:
             if not acc_dir.is_dir():
                 raise ValueError(f"plan: task {tid}: acceptance dir {acc_dir} does not exist")
             if repo.resolve() in acc_dir.parents or acc_dir == repo.resolve():
-                raise ValueError(f"plan: task {tid}: acceptance tests must be OUTSIDE the repo, or the executor sees them")
+                raise ValueError(f"plan: task {tid}: acceptance tests must be OUTSIDE the repo, "
+                                 "or the executor sees them")
             if not acc.get("command"):
                 raise ValueError(f"plan: task {tid}: acceptance needs a 'command'")
         tasks.append(Task(tid, t["goal"].strip(), [str(c) for c in t.get("criteria", [])], [str(g) for g in gate],

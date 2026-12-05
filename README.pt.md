@@ -155,4 +155,6 @@ supervisor e as skills.
 | Lições no playbook do AQP | **Não construído**; as falhas ficam como eventos no estado do orq |
 | Daemon permanente | Ainda não é preciso: há processos independentes e estado em SQLite |
 
-Correr os testes: `python3 -m unittest discover -s tests -v`
+Correr os testes: `python3 -m unittest discover -s tests -v` (ou `python3 -m pytest`). Lint: `ruff check .` (regras
+no `pyproject.toml`). A CI (`.github/workflows/ci.yml`) corre os dois em cada push para o `main` e em cada pull
+request, com Python 3.11 a 3.14 e com o bubblewrap instalado, para os testes do sandbox também correrem.

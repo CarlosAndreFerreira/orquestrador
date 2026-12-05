@@ -165,7 +165,8 @@ def run_round(server: OcServer, model: str, cwd: Path, prompt: str, title: str, 
     t0 = time.time()
     # Output goes straight to a file: a pipe nobody reads fills up and blocks the client.
     log = open(cwd.parent / f"{cwd.name}.{title}.log", "wb")
-    proc = subprocess.Popen(["opencode", "run", "--server", server.url, "--title", title, "-m", f"ollama/{model}", "--auto"],
+    proc = subprocess.Popen(["opencode", "run", "--server", server.url, "--title", title, "-m", f"ollama/{model}",
+                             "--auto"],
                             cwd=cwd, env=server.env(), stdin=subprocess.PIPE, stdout=log,
                             stderr=subprocess.STDOUT, start_new_session=True)
     pgid = os.getpgid(proc.pid)

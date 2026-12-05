@@ -17,3 +17,14 @@ packages = ["orq"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]      # f0/ holds probe scripts named test_*.py that exit on import
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["f0"]    # one-off benchmark and probe scripts, not part of the package
+
+[tool.ruff.lint]
+# Rules that catch defects (pyflakes, bugbear, pycodestyle errors), plus import order and pyupgrade.
+select = ["E", "F", "W", "I", "B", "UP", "RUF100"]
+# E702: the code puts short statements on one line on purpose. E741: `l` for "lines" in small comprehensions.
+ignore = ["E702", "E741"]
