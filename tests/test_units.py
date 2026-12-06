@@ -86,10 +86,11 @@ class PolicyTest(unittest.TestCase):
     def test_harness_paths(self):
         changed = [("A", "AGENTS.md"), ("A", "pkg/CLAUDE.md"), ("M", ".claude/settings.json"),
                    ("A", "sub/.opencode/plugin/x.js"), ("D", "GEMINI.md"), ("A", "opencode.json"),
+                   ("A", ".pi/settings.json"),
                    ("M", "docs/agents.md"), ("A", "AGENTS.md.bak"), ("M", "src/claude.py"), ("A", ".agent-memory/x")]
         self.assertEqual(policy.harness_changed(CFG, changed),
                          ["A AGENTS.md", "A pkg/CLAUDE.md", "M .claude/settings.json", "A sub/.opencode/plugin/x.js",
-                          "D GEMINI.md", "A opencode.json"])
+                          "D GEMINI.md", "A opencode.json", "A .pi/settings.json"])
         self.assertEqual(policy.harness_changed({"review": {"harness_paths": []}}, changed), [])
 
     def test_budget(self):
@@ -128,6 +129,21 @@ class ConfigTest(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
             f.write('[executor]\nbackup = "inkling-2-mini:latest"\n')
         self.assertEqual(config.load(f.name)["executor"]["backup"], "inkling-2-mini:latest")
+
+    def test_harness_and_first_edit_validation(self):
+        self.assertEqual(CFG["executor"]["harness"], "pi")
+        self.assertEqual(CFG["supervisor"]["first_edit_s"], 420)
+        ok = copy.deepcopy(CFG)
+        ok["executor"]["harness"] = "opencode"
+        config.validate(ok)
+        bad_h = copy.deepcopy(CFG)
+        bad_h["executor"]["harness"] = "unknown"
+        with self.assertRaises(ValueError):
+            config.validate(bad_h)
+        bad_fe = copy.deepcopy(CFG)
+        bad_fe["supervisor"]["first_edit_s"] = -1
+        with self.assertRaises(ValueError):
+            config.validate(bad_fe)
 
 
 class AbortTest(unittest.TestCase):
@@ -230,6 +246,23 @@ class SupervisorTest(unittest.TestCase):
         d.check([], "h2")            # a change happened
         time.sleep(0.01)
         self.assertIn("idle", d.check(["a", "b"], "h2"))
+
+    def test_first_edit_timeout_triggers_only_when_unchanged(self):
+        d = LoopDetector(repeat=3, idle_s=999, first_edit_s=0.01)
+        self.assertIsNone(d.check([], "h1"))
+        time.sleep(0.02)
+        self.assertIn("no_first_edit", d.check([], "h1"))
+
+        d2 = LoopDetector(repeat=3, idle_s=999, first_edit_s=0.01)
+        d2.check([], "h1")
+        d2.check([], "h2")           # a file changed: first_edit_s no longer triggers
+        time.sleep(0.02)
+        self.assertIsNone(d2.check([], "h2"))
+
+        d3 = LoopDetector(repeat=3, idle_s=999, first_edit_s=0)
+        d3.check([], "h1")
+        time.sleep(0.02)
+        self.assertIsNone(d3.check([], "h1"))
 
     def test_tool_call_signatures(self):
         msgs = [{"content": [{"type": "text", "text": "x"},
@@ -470,6 +503,119 @@ class OpenCodeIsolationTest(unittest.TestCase):
             opencode.subprocess.Popen = orig_popen
         self.assertEqual(len(captured), 1)
         self.assertEqual(captured[0][2], ())
+
+
+class PiAdapterTest(unittest.TestCase):
+    def test_models_config_and_clean_env(self):
+        import os
+
+        from orq import pi
+        root = Path(tempfile.mkdtemp(prefix="orq-pi-"))
+        cfg_file = pi.write_models_config(root / "pi", "qwen4:35b-a3b", context_limit=65536, output_limit=8192)
+        data = json.loads(cfg_file.read_text())
+        prov = data["providers"]["ollama"]
+        self.assertEqual(prov["baseUrl"], "http://127.0.0.1:11434/v1")
+        self.assertEqual(prov["compat"], {"supportsDeveloperRole": False, "supportsReasoningEffort": False})
+        self.assertEqual(prov["models"][0]["contextWindow"], 65536)
+        self.assertEqual(prov["models"][0]["maxTokens"], 8192)
+
+        old = os.environ.get("HTTP_PROXY")
+        os.environ["HTTP_PROXY"] = "http://127.0.0.1:8888"
+        try:
+            env = pi.clean_env(root / "pi")
+        finally:
+            if old is None:
+                os.environ.pop("HTTP_PROXY", None)
+            else:
+                os.environ["HTTP_PROXY"] = old
+        self.assertNotIn("HTTP_PROXY", env)
+        self.assertEqual(env["NO_PROXY"], "127.0.0.1,localhost")
+        self.assertEqual(env["PI_CODING_AGENT_DIR"], str((root / "pi").resolve()))
+        self.assertEqual(env["PI_OFFLINE"], "1")
+
+    def test_pi_ro_paths_includes_home_prefix(self):
+        from orq import pi
+        fake_bin = Path.home() / ".npm-global" / "bin" / "pi"
+        self.assertEqual(pi.pi_ro_paths(str(fake_bin)), (Path.home() / ".npm-global",))
+        self.assertEqual(pi.pi_ro_paths("/usr/local/bin/pi"), ())
+
+    def test_parse_usage_sums_assistant_turns(self):
+        from orq import pi
+        ndjson = Path(tempfile.mkdtemp()) / "pi.ndjson"
+        lines = [
+            json.dumps({"type": "message_end", "message": {"role": "system", "usage": {"input": 999}}}),
+            json.dumps({"type": "message_end", "message": {"role": "assistant",
+                                                            "usage": {"input": 100, "output": 20, "cacheRead": 50}}}),
+            "not json",
+            json.dumps({"type": "message_end", "message": {"role": "assistant",
+                                                            "usage": {"input": 300, "output": 40, "cacheRead": 150}}}),
+        ]
+        ndjson.write_text("\n".join(lines))
+        self.assertEqual(pi.parse_usage(ndjson), {"input": 400, "output": 60, "cache_read": 200})
+
+    def test_run_round_uses_isolated_flags_and_sandbox(self):
+        from orq import pi, stream
+        tmp = Path(tempfile.mkdtemp(prefix="orq-pir-"))
+        wt = tmp / "wt"
+        wt.mkdir()
+        captured = {}
+        orig_wrap = pi.sandbox.wrap
+        orig_run = stream.run_supervised
+        orig_ro = pi.pi_ro_paths
+        pi.sandbox.wrap = lambda cmd, rw=(), ro=(), no_network=False: captured.update(wrap_rw=rw, wrap_ro=ro) or cmd
+        pi.pi_ro_paths = lambda: (Path("/opt/pi-prefix"),)
+
+        def fake_supervised(cmd, cwd, ws, log, timeout, detector=None, stall_s=600, env=None, **_kw):
+            captured.update(cmd=cmd, cwd=cwd, log=log, timeout=timeout, stall_s=stall_s, env=env)
+            log.write_text(json.dumps({"type": "message_end", "message": {"role": "assistant",
+                                                                          "usage": {"input": 12, "output": 5,
+                                                                                    "cacheRead": 3}}}) + "\n")
+            return stream.StreamRun(status="exit:0", seconds=2.5, quiet=True)
+
+        stream.run_supervised = fake_supervised
+        try:
+            rnd = pi.run_round(tmp / "srv", "qwen4:35b-a3b", wt, "fix bug", "r1-t1-1", 900,
+                               detector=LoopDetector(3, 240, 420), stall_s=600, sandboxed=True)
+        finally:
+            pi.sandbox.wrap = orig_wrap
+            stream.run_supervised = orig_run
+            pi.pi_ro_paths = orig_ro
+
+        self.assertEqual(captured["cmd"][:4], ["pi", "-p", "--mode", "json"])
+        self.assertIn("--no-session", captured["cmd"])
+        self.assertIn("--offline", captured["cmd"])
+        self.assertEqual(captured["wrap_ro"], (Path("/opt/pi-prefix"),))
+        self.assertTrue((tmp / "srv" / "pi" / "models.json").is_file())
+        self.assertEqual(rnd.status, "exit:0")
+        self.assertTrue(rnd.safe)
+        self.assertEqual(rnd.tokens, {"input": 12, "output": 5, "cache_read": 3})
+
+
+class DoctorTest(unittest.TestCase):
+    def test_doctor_checks_configured_harness(self):
+        from orq import cli
+        seen = []
+        orig_which = cli.shutil.which
+        orig_ollama = __import__("orq.resources", fromlist=["Ollama"]).Ollama
+        class FakeOl:
+            def _req(self, _p):
+                return {"models": [{"name": "qwen4:35b-a3b"}, {"name": "kat-coder:35b"}, {"name": "gemma4:26b-a4b"}]}
+        cli.shutil.which = lambda name: seen.append(name) or f"/bin/{name}"
+        import orq.resources as res_mod
+        res_mod.Ollama = FakeOl
+        try:
+            d_pi = cli.doctor(CFG)
+            cfg_oc = copy.deepcopy(CFG)
+            cfg_oc["executor"]["harness"] = "opencode"
+            d_oc = cli.doctor(cfg_oc)
+        finally:
+            cli.shutil.which = orig_which
+            res_mod.Ollama = orig_ollama
+        self.assertIn("pi", d_pi)
+        self.assertNotIn("opencode", d_pi)
+        self.assertIn("opencode", d_oc)
+        self.assertIn("pi", seen)
+        self.assertIn("opencode", seen)
 
 
 if __name__ == "__main__":

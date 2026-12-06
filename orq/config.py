@@ -11,6 +11,9 @@ from pathlib import Path
 
 DEFAULTS: dict = {
     "executor": {
+        # F3/F4 (2026-12-06): Pi matched OpenCode's pass rate at ~3x lower median wall time (165.8 s vs 488.8 s
+        # across 8 qwen4 runs; 4/4 vs 3/4 on kat-coder) and reached 12/12 (pass^3 = 4/4) + 3/3 held-out on qwen4.
+        "harness": "pi",
         # The user's choice (2026-12-05, after F2 in ~/AI_PROJECTS/aqp-results/f2-2026-12-05): qwen4 and kat-coder
         # both passed 4/4 real financas-at tasks in one round (median 333 s against 313 s); in F1 qwen4 passed 2/2
         # where kat-coder had a false "done". The F2 rule alone would have kept kat-coder.
@@ -21,7 +24,7 @@ DEFAULTS: dict = {
         "backup2": "gemma4:26b-a4b",
         # qwen4 reasons longer: it hit 600 s on a small F1 task; its longest F2 round was 470 s.
         "round_timeout": 900,
-        # Passed into the isolated opencode.json per model (prevents OpenCode output truncation).
+        # Passed into the isolated harness config per model (prevents output truncation).
         "context_limit": 131072,
         "output_limit": 16384,
     },
@@ -66,8 +69,8 @@ DEFAULTS: dict = {
         # reviewer, cloud rung) would read it as project instructions, and Claude runs project hooks even in -p.
         # A directory entry ends with "/"; a file entry matches that file name in any directory.
         "harness_paths": [".claude/", "CLAUDE.md", "CLAUDE.local.md", ".agents/", "AGENTS.md", "GEMINI.md",
-                          ".gemini/", "opencode.json", "opencode.jsonc", ".opencode/", ".codex/", ".mcp.json",
-                          ".cursor/", ".cursorrules"],
+                          ".gemini/", ".pi/", "opencode.json", "opencode.jsonc", ".opencode/", ".codex/",
+                          ".mcp.json", ".cursor/", ".cursorrules"],
     },
     # Family = the company that trained the model: agy runs Google models, so it must never review gemma's work.
     "families": {
@@ -79,8 +82,9 @@ DEFAULTS: dict = {
     # OpenRouter is paid per token, so it gets the tightest daily limit.
     "budget": {"claude_calls_per_day": 20, "agy_calls_per_day": 30, "openrouter_calls_per_day": 10},
     "memory": {"reserve_gib": 16, "max_parallel": 2, "release_after_run": True, "wait_s": 1800},
-    # stall_s: cloud executors only (stream-json): stop when the CLI sends no event for this long.
-    "supervisor": {"loop_repeat": 3, "idle_s": 240, "stall_s": 600},
+    # stall_s: stream-json executors (pi, claude, agy): stop when the CLI sends no event for this long.
+    # first_edit_s: stop a round if no file changes within N s (0 = disabled).
+    "supervisor": {"loop_repeat": 3, "idle_s": 240, "first_edit_s": 420, "stall_s": 600},
     # ro/rw: extra paths visible in the sandbox (toolchains, a shared build cache). env: extra variables.
     "sandbox": {"enabled": True, "ro": [], "rw": [], "env": {}},
     # Which AQP skill the prompt asks for at each stage (skills are installed in the repo or user profile).
@@ -97,6 +101,7 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
+HARNESSES = ("pi", "opencode")
 EFFORTS = ("", "low", "medium", "high", "xhigh", "max")
 
 
@@ -110,12 +115,16 @@ def _check_effort(entry: dict) -> None:
 
 def validate(cfg: dict) -> None:
     ex = cfg["executor"]
+    if ex.get("harness", "pi") not in HARNESSES:
+        raise ValueError(f"executor.harness must be one of {', '.join(HARNESSES)}: {ex.get('harness')!r}")
     if not ex.get("primary") or not ex.get("backup"):
         raise ValueError("executor.primary and executor.backup are required")
     if ex["primary"] == ex["backup"]:
         raise ValueError("executor.backup must differ from executor.primary")
     if ex.get("backup2") and ex["backup2"] in (ex["primary"], ex["backup"]):
         raise ValueError("executor.backup2 must differ from executor.primary and executor.backup")
+    if cfg["supervisor"].get("first_edit_s", 0) < 0:
+        raise ValueError("supervisor.first_edit_s must be 0 or more")
     for step in cfg["ladder"]:
         if step.get("kind") not in ("local", "advisor", "cloud"):
             raise ValueError(f"unknown ladder step kind: {step}")

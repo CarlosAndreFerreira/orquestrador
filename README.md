@@ -2,7 +2,7 @@
 
 [Português](README.pt.md)
 
-orq runs coding tasks on local models (Ollama, through OpenCode) and does not trust their claims. It accepts
+orq runs coding tasks on local models (Ollama, through Pi by default or OpenCode via `executor.harness`) and does not trust their claims. It accepts
 a result only when deterministic checks pass. These include tests that the executor never sees. When the
 local models fail, orq climbs a ladder: an advisor hint, a backup model, then a cloud model. A reviewer from
 a different model family checks risky changes. You stay in control from Claude Code or Antigravity, also
@@ -85,7 +85,7 @@ plan.json ──▶ orq (state machine, SQLite)
 
 ## Install
 
-Requirements: Python ≥ 3.11 (standard library only), git, OpenCode ≥ 2.4, Ollama, bubblewrap (`bwrap`).
+Requirements: Python ≥ 3.11 (standard library only), git, Pi (`@earendil-works/pi-coding-agent`, default) or OpenCode ≥ 2.4, Ollama, bubblewrap (`bwrap`).
 Optional: Claude Code (`claude`) and Antigravity CLI (`agy`) for advisor, cloud and review steps.
 
 ```bash
@@ -141,7 +141,7 @@ detached process, so it continues when the Claude session ends.
   cloud CLIs use their own logins.
 - **Model-written commands** (reviewer probes) run only on a copy of the worktree, in the sandbox.
 - **Agent configuration is off limits to executors.** Creating, editing or deleting `CLAUDE.md`, `AGENTS.md`,
-  `GEMINI.md`, `.claude/`, `.agents/`, `.gemini/`, `opencode.json`, `.opencode/`, `.codex/` or `.mcp.json`
+  `GEMINI.md`, `.claude/`, `.agents/`, `.gemini/`, `.pi/`, `opencode.json`, `.opencode/`, `.codex/` or `.mcp.json`
   (`review.harness_paths`) counts as tampering. Before every agent call orq puts these files back to the base
   commit (gitignored ones such as `.claude/settings.local.json` included), so the advisor, the reviewer and
   the next rung never load instructions or hooks that an executor wrote. Claude advisors and reviewers also run with `--safe-mode`: Claude runs project hooks even in `-p`

@@ -120,7 +120,8 @@ def abort(cfg: dict, run_id: str) -> dict:
 def doctor(cfg: dict) -> dict:
     from orq.resources import GIB, Ollama, mem_available
     checks = {"python>=3.11": sys.version_info >= (3, 11)}
-    for tool in ("git", "opencode", "bwrap", "claude"):
+    harness = cfg["executor"].get("harness", "pi")
+    for tool in ("git", harness, "bwrap", "claude"):
         checks[tool] = shutil.which(tool) is not None
     checks["agy"] = Path(os.environ.get("ORQ_AGY", Path.home() / ".gemini/bin/agy")).exists()
     try:

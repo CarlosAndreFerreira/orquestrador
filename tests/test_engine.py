@@ -518,5 +518,70 @@ class DependsOnTest(unittest.TestCase):
         self.assertIn("does not merge", t3["detail"]["reason"])
 
 
+class LocalHarnessDispatchTest(unittest.TestCase):
+    def test_engine_dispatches_to_pi_by_default_and_opencode_when_configured(self):
+        import contextlib
+
+        from orq import engine as eng_mod
+        from orq.opencode import Round
+
+        class SlotMem:
+            @contextlib.contextmanager
+            def slot(self):
+                yield 0
+            def ensure(self, _model, wait_s=0):
+                pass
+            def learn(self, _model):
+                pass
+            def release_idle(self, keep=frozenset()):
+                return []
+
+        tmp = Path(tempfile.mkdtemp(prefix="orq-disp-"))
+        repo, pf, cfg = setup(tmp)
+        st = State(tmp / "state" / "orq.db")
+        seen = []
+        orig_pi_run = eng_mod.pi.run_round
+
+        def fake_pi_run(root, model, wt, prompt, title, timeout, detector=None, **_kw):
+            seen.append(("pi", model, detector.first_edit_s))
+            return Round(title=title, model=model, status="exit:0", seconds=1.2,
+                         tokens={"input": 50, "output": 10}, quiet=True)
+
+        eng_mod.pi.run_round = fake_pi_run
+        try:
+            eng = Engine(cfg, st, mem=SlotMem())
+            st.add_run("r1", str(pf), str(repo))
+            status, safe = eng.local_round("r1", plan_mod.load(pf, repo).tasks[0], tmp, "qwen4:35b-a3b", "p", 1)
+        finally:
+            eng_mod.pi.run_round = orig_pi_run
+
+        self.assertEqual((status, safe), ("exit:0", True))
+        self.assertEqual(seen, [("pi", "qwen4:35b-a3b", 420)])
+        evs = [e for e in st.events("r1") if e["kind"] == "local_round"]
+        self.assertEqual(evs[0]["agent"], "pi")
+
+        cfg_oc = copy.deepcopy(cfg)
+        cfg_oc["executor"]["harness"] = "opencode"
+        orig_srv, orig_oc_run = eng_mod.OcServer, eng_mod.run_round
+        class FakeSrv:
+            def __init__(self, *a, **kw): pass
+            def start(self): seen.append(("oc_start",))
+            def stop(self): seen.append(("oc_stop",))
+        eng_mod.OcServer = FakeSrv
+        eng_mod.run_round = lambda srv, m, w, p, t, to, det: (
+            seen.append(("opencode", m, det.first_edit_s))
+            or Round(title=t, model=m, status="exit:0", seconds=1.0, tokens={"input": 10, "output": 2}, quiet=True)
+        )
+        try:
+            eng2 = Engine(cfg_oc, st, mem=SlotMem())
+            status2, safe2 = eng2.local_round("r1", plan_mod.load(pf, repo).tasks[0], tmp, "qwen4:35b-a3b", "p", 2)
+        finally:
+            eng_mod.OcServer, eng_mod.run_round = orig_srv, orig_oc_run
+        self.assertEqual((status2, safe2), ("exit:0", True))
+        self.assertEqual(seen[1:], [("oc_start",), ("opencode", "qwen4:35b-a3b", 420), ("oc_stop",)])
+        evs2 = [e for e in st.events("r1") if e["kind"] == "local_round"]
+        self.assertEqual(evs2[1]["agent"], "opencode")
+
+
 if __name__ == "__main__":
     unittest.main()

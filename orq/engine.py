@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from orq import cloud, policy, verify
+from orq import cloud, pi, policy, verify
 from orq.opencode import LoopDetector, OcServer, run_round
 from orq.plan import Plan, Task
 from orq.resources import MemoryManager
@@ -214,27 +214,48 @@ class Engine:
     # ---------------------------------------------------------------- executors
     def local_round(self, run_id: str, task: Task, wt: Path, model: str, prompt: str, n: int) -> tuple[str, bool]:
         cfg = self.cfg
+        harness = cfg["executor"].get("harness", "pi")
         with self.mem.slot() as slot:
             self.mem.ensure(model, wait_s=cfg["memory"]["wait_s"])
             root = Path(cfg["paths"]["state"]) / "runs" / run_id / "servers" / f"{task.id}-{n}"
-            srv = OcServer(
-                root,
-                cfg["ports"]["opencode_base"] + slot,
-                sandboxed=self.sandboxed,
-                binds=(wt,),
-                models=(model,),
-                output_limit=cfg["executor"].get("output_limit", 16384),
-                context_limit=cfg["executor"].get("context_limit", 131072),
+            det = LoopDetector(
+                cfg["supervisor"]["loop_repeat"],
+                cfg["supervisor"]["idle_s"],
+                cfg["supervisor"].get("first_edit_s", 0),
             )
-            srv.start()
-            self.state.update_run(run_id, servers=[str(root)])
-            try:
-                det = LoopDetector(cfg["supervisor"]["loop_repeat"], cfg["supervisor"]["idle_s"])
-                r = run_round(srv, model, wt, prompt, f"{run_id}-{task.id}-{n}", cfg["executor"]["round_timeout"], det)
-            finally:
-                srv.stop()
+            if harness == "pi":
+                r = pi.run_round(
+                    root,
+                    model,
+                    wt,
+                    prompt,
+                    f"{run_id}-{task.id}-{n}",
+                    cfg["executor"]["round_timeout"],
+                    detector=det,
+                    stall_s=cfg["supervisor"].get("stall_s", 600),
+                    context_limit=cfg["executor"].get("context_limit", 131072),
+                    output_limit=cfg["executor"].get("output_limit", 16384),
+                    sandboxed=self.sandboxed,
+                )
+            else:
+                srv = OcServer(
+                    root,
+                    cfg["ports"]["opencode_base"] + slot,
+                    sandboxed=self.sandboxed,
+                    binds=(wt,),
+                    models=(model,),
+                    output_limit=cfg["executor"].get("output_limit", 16384),
+                    context_limit=cfg["executor"].get("context_limit", 131072),
+                )
+                srv.start()
+                self.state.update_run(run_id, servers=[str(root)])
+                try:
+                    r = run_round(srv, model, wt, prompt, f"{run_id}-{task.id}-{n}",
+                                  cfg["executor"]["round_timeout"], det)
+                finally:
+                    srv.stop()
             self.mem.learn(model)
-        self.state.event("local_round", run_id, task.id, "opencode", model, r.tokens.get("input", 0),
+        self.state.event("local_round", run_id, task.id, harness, model, r.tokens.get("input", 0),
                          r.tokens.get("output", 0), r.seconds, r.status, safe=r.safe, notes=r.notes)
         return r.status, r.safe
 

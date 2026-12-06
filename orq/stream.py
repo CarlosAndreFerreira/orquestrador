@@ -1,17 +1,20 @@
-"""Supervised streaming runs for the cloud executors (Claude Code and Antigravity CLIs).
+"""Supervised streaming runs for JSON-line CLI agents (Claude Code, Antigravity, Pi).
 
-Both CLIs can write one JSON event per line (`--output-format stream-json`). orq reads those events while the
-agent works, turns each tool call into a signature, and stops the agent with the same rules as a local round:
+All three CLIs can write one JSON event per line (`--output-format stream-json` or `--mode json`). orq reads those
+events while the agent works, turns each tool call into a signature, and stops the agent with the same rules as a
+local round:
 
 - loop: the same tool call (name and input) N times in a row;
 - idle: no file change for `idle_s` seconds after the first change;
 - stalled: no event at all for `stall_s` seconds (a hung CLI or a lost connection).
 
-Event shapes (captured 2026-12-03, claude 2.1.x and agy 1.5.x):
+Event shapes (captured 2026-12-03/06, claude 2.1.x, agy 1.5.x, pi 1.0.x):
 - claude: {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": ..., "input": {...}}]}}
           and a last line {"type": "result", ...} with the same fields as `--output-format json`.
 - agy:    {"event": "step_update", "step_update": {"step_type": "tool", "state": "ACTIVE" | "DONE",
           "tool_name": ..., "tool_info": {"parameters": {...}}}} and {"event": "result", "result": {...}}.
+- pi:     {"type": "tool_execution_start", "toolName": ..., "args": {...}}
+          and {"type": "message_end", "message": {"role": "assistant", "usage": {...}}}.
 
 stderr goes to its own file: CLIs print warnings there, and mixed into stdout they break the JSON lines.
 """
@@ -35,6 +38,8 @@ def tool_signatures(event: dict) -> list[str]:
         return [f"{c.get('name')}:{json.dumps(c.get('input'), sort_keys=True)[:500]}"
                 for c in (event.get("message") or {}).get("content") or []
                 if isinstance(c, dict) and c.get("type") == "tool_use"]
+    if event.get("type") == "tool_execution_start":                         # Pi
+        return [f"{event.get('toolName')}:{json.dumps(event.get('args'), sort_keys=True)[:500]}"]
     su = event.get("step_update") if event.get("event") == "step_update" else None
     if su and su.get("step_type") == "tool" and su.get("state") == "ACTIVE":   # Antigravity: count each call once
         params = (su.get("tool_info") or {}).get("parameters")

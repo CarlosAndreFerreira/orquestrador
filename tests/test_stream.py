@@ -29,6 +29,10 @@ class NormalizeTest(unittest.TestCase):
             {"type": "tool_use", "name": "Bash", "input": {"command": "pytest -q"}}]}}
         self.assertEqual(stream.tool_signatures(ev), ['Bash:{"command": "pytest -q"}'])
 
+    def test_pi_tool_execution_start(self):
+        ev = {"type": "tool_execution_start", "toolCallId": "c1", "toolName": "bash", "args": {"command": "ls"}}
+        self.assertEqual(stream.tool_signatures(ev), ['bash:{"command": "ls"}'])
+
     def test_agy_counts_each_call_once(self):
         su = {"step_type": "tool", "tool_name": "run_command", "tool_info": {"parameters": {"CommandLine": "ls"}}}
         self.assertEqual(stream.tool_signatures({"event": "step_update", "step_update": {**su, "state": "ACTIVE"}}),

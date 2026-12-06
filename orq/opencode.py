@@ -146,11 +146,13 @@ class LoopDetector:
     - `repeat`: the same tool call (same name and input) N times in a row. Local models loop like this, for
       example calling the gate again and again after it passed (seen with qwen3-coder on 2026-12-01).
     - `idle`: no change to the workspace for `idle_s` seconds after the first file change.
+    - `first_edit_s`: stop if no file changes at all within `first_edit_s` seconds (0 = disabled).
     """
 
-    def __init__(self, repeat: int = 3, idle_s: float = 240):
-        self.repeat, self.idle_s = repeat, idle_s
-        self.last_hash, self.last_change, self.changed = None, time.time(), False
+    def __init__(self, repeat: int = 3, idle_s: float = 240, first_edit_s: float = 0):
+        self.repeat, self.idle_s, self.first_edit_s = repeat, idle_s, first_edit_s
+        now = time.time()
+        self.last_hash, self.last_change, self.changed, self.started = None, now, False, now
 
     def check(self, calls: list[str], workspace_hash: str) -> str | None:
         now = time.time()
@@ -163,6 +165,8 @@ class LoopDetector:
             return f"loop: the same tool call {self.repeat} times in a row"
         if self.changed and now - self.last_change > self.idle_s:
             return f"idle: no file change for {int(self.idle_s)} s"
+        if self.first_edit_s > 0 and not self.changed and now - self.started > self.first_edit_s:
+            return f"no_first_edit: no file change for {int(self.first_edit_s)} s"
         return None
 
 

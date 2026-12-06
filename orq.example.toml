@@ -2,12 +2,13 @@
 # Every key has a built-in default (orq/config.py); a file only needs the keys it changes.
 
 [executor]
+harness = "pi"                 # pi (default, F3/F4 winner) | opencode
 primary = "qwen4:35b-a3b"      # local executor (Ollama), first in the ladder
 backup  = "kat-coder:35b"      # second local attempt (same family as qwen4: Qwen)
 backup2 = "gemma4:26b-a4b"     # third local attempt, another family (Google); "" = no third attempt
 round_timeout = 900            # seconds per agent round (hard cap; the supervisor may stop it earlier)
-context_limit = 131072         # written into isolated opencode.json per model
-output_limit = 16384           # prevents OpenCode output truncation on local models
+context_limit = 131072         # written into isolated harness config per model
+output_limit = 16384           # prevents output truncation on local models
 
 # The ladder: attempts in order. orq climbs only on executable signals (gate, acceptance, tampering).
 # kind = local | advisor | cloud.  fresh = restart from the base commit.  with_hint = use the advisor's hint.
@@ -60,7 +61,8 @@ max_lines = 300
 protected = ["tests/", "test/", "gate.json"]
 # Agent configuration an executor may never add, edit or delete (it is put back before the next agent runs).
 # harness_paths = [".claude/", "CLAUDE.md", "CLAUDE.local.md", ".agents/", "AGENTS.md", "GEMINI.md", ".gemini/",
-#                  "opencode.json", "opencode.jsonc", ".opencode/", ".codex/", ".mcp.json", ".cursor/", ".cursorrules"]
+#                  ".pi/", "opencode.json", "opencode.jsonc", ".opencode/", ".codex/", ".mcp.json", ".cursor/",
+#                  ".cursorrules"]
 
 [budget]                       # cloud calls per day (advisor + cloud rounds + reviews)
 claude_calls_per_day = 20
@@ -76,6 +78,7 @@ wait_s = 1800                  # wait this long for memory before giving up
 [supervisor]
 loop_repeat = 3                # same tool call N times in a row = loop -> stop the round
 idle_s = 240                   # no file change for N s after the first change -> stop the round
+first_edit_s = 420             # no file change at all within N s -> stop the round (0 = disabled)
 
 [sandbox]
 enabled = true                 # bubblewrap for agents, checks and probes. Keep it on.

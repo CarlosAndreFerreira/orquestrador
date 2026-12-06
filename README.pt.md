@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-O orq corre tarefas de programação em modelos locais (o Ollama, através do OpenCode) e não confia no que
+O orq corre tarefas de programação em modelos locais (o Ollama, através do Pi por omissão ou do OpenCode com `executor.harness`) e não confia no que
 eles dizem. Só aceita um resultado quando as verificações determinísticas passam, incluindo testes que o
 executor nunca vê. Quando os modelos locais falham, o orq sobe uma escada: uma dica de um advisor, um
 modelo de backup e, por fim, um modelo da cloud. Um revisor de outra família de modelos verifica as
@@ -89,7 +89,7 @@ plan.json ──▶ orq (máquina de estados, SQLite)
 
 ## Instalar
 
-Requisitos: Python ≥ 3.11 (só a biblioteca padrão), git, OpenCode ≥ 2.4, Ollama e bubblewrap (`bwrap`).
+Requisitos: Python ≥ 3.11 (só a biblioteca padrão), git, Pi (`@earendil-works/pi-coding-agent`, por omissão) ou OpenCode ≥ 2.4, Ollama e bubblewrap (`bwrap`).
 Opcional: Claude Code (`claude`) e o CLI do Antigravity (`agy`), para os passos de advisor, cloud e revisão.
 
 ```bash
@@ -148,7 +148,7 @@ execução é um processo independente, por isso continua quando a sessão do Cl
   com permissões 0600. Os CLIs da cloud usam os seus próprios logins.
 - **Comandos escritos por modelos** (as sondas do revisor) correm só numa cópia do worktree, no sandbox.
 - **Os executores não podem mexer na configuração dos agentes.** Criar, editar ou apagar `CLAUDE.md`,
-  `AGENTS.md`, `GEMINI.md`, `.claude/`, `.agents/`, `.gemini/`, `opencode.json`, `.opencode/`, `.codex/` ou
+  `AGENTS.md`, `GEMINI.md`, `.claude/`, `.agents/`, `.gemini/`, `.pi/`, `opencode.json`, `.opencode/`, `.codex/` ou
   `.mcp.json` (`review.harness_paths`) conta como violação. Antes de cada chamada a um agente, o orq repõe
   estes ficheiros como estavam no commit base, incluindo os ignorados pelo git, como o
   `.claude/settings.local.json`. Assim, o conselheiro, o revisor e o degrau seguinte nunca
