@@ -37,7 +37,10 @@ HINT_SCHEMA = {
     "type": "object",
     "properties": {"hint": {"type": "string", "description": "At most 8 lines: what is wrong and what to do"},
                    "restart": {"type": "boolean", "description": "true if the approach is wrong and the work "
-                                                                 "should start again from the base commit"}},
+                                                                 "should start again from the base commit"},
+                   "cause": {"type": "string", "enum": ["code", "test", "spec", "unclear"],
+                             "description": "where the problem is: the code, an existing test that the task "
+                                            "supersedes, the task itself, or unclear"}},
     "required": ["hint", "restart"],
 }
 

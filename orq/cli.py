@@ -1,4 +1,4 @@
-"""orq command line: run, status, abort, report, doctor, mcp."""
+"""orq command line: run, status, abort, report, review, doctor, mcp."""
 from __future__ import annotations
 
 import argparse
@@ -37,6 +37,9 @@ def start_run(cfg: dict, plan_path: str, repo: str, detach: bool, config_path: s
         raise SystemExit(f"{repo_p} is not a git repository")
     plan_mod.load(plan_path, repo_p)                    # validate before anything starts
     st, run_id = _state(cfg), new_run_id()
+    warn = shared_build_dir_warning(cfg, st, str(repo_p))
+    if warn:
+        print(warn, file=sys.stderr)
     st.add_run(run_id, str(Path(plan_path).resolve()), str(repo_p))
     if not detach:
         _work(cfg, run_id)
@@ -49,6 +52,19 @@ def start_run(cfg: dict, plan_path: str, repo: str, detach: bool, config_path: s
                          start_new_session=True, cwd=str(repo_p), env=env)
     st.update_run(run_id, pid=p.pid, pgid=os.getpgid(p.pid), status="starting")
     return run_id
+
+
+def shared_build_dir_warning(cfg: dict, st: State, repo: str) -> str:
+    """Two runs of the same repo sharing one CARGO_TARGET_DIR can test stale code: cargo keys path dependencies by
+    their path relative to the workspace, which is the same in every clone, and trusts file times, so a crate built
+    from one clone can count as fresh in another (seen 2026-12-07, by hand, with two concurrent runs)."""
+    target = cfg["sandbox"].get("env", {}).get("CARGO_TARGET_DIR")
+    active = [r["id"] for r in st.runs(200) if r["repo"] == repo and r["status"] in ("starting", "running")
+              and _alive(r.get("pid"))]
+    if not target or not active:
+        return ""
+    return (f"warning: run(s) {', '.join(active)} of this repository are active and share CARGO_TARGET_DIR "
+            f"{target}; cargo can then test stale builds. Wait for them, or give this run its own CARGO_TARGET_DIR.")
 
 
 def _work(cfg: dict, run_id: str) -> None:
@@ -117,6 +133,31 @@ def abort(cfg: dict, run_id: str) -> dict:
             "tasks_aborted": unfinished}
 
 
+def review_cmd(cfg: dict, repo: str, head: str, author: str, base: str | None, plan_path: str | None,
+               task_id: str | None, goal: str | None, checks: bool) -> dict:
+    """Review a branch made outside a run with the run's reviewer and family rule (`orq review`)."""
+    from orq.engine import Engine
+    from orq.plan import Task
+    repo_p = Path(repo).resolve()
+    if plan_path:
+        plan = plan_mod.load(plan_path, repo_p)
+        task = next((t for t in plan.tasks if t.id == task_id), None) if task_id else \
+            (plan.tasks[0] if len(plan.tasks) == 1 else None)
+        if task is None:
+            raise SystemExit("--task: give the id of a task in the plan")
+        base = base or plan.base
+    elif goal:
+        task = Task("manual", goal, [], [])
+        checks = False                          # no gate or hidden tests without a plan
+    else:
+        raise SystemExit("give --plan (and --task) or --goal")
+    if not base:
+        raise SystemExit("--base is required without a plan")
+    if not task.gate:
+        checks = False
+    return Engine(cfg, _state(cfg)).review_branch(repo_p, base, head, task, author, run_checks=checks)
+
+
 def doctor(cfg: dict) -> dict:
     from orq.resources import GIB, Ollama, mem_available
     checks = {"python>=3.11": sys.version_info >= (3, 11)}
@@ -145,6 +186,17 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("status", help="list runs, or show one"); s.add_argument("run_id", nargs="?")
     a = sub.add_parser("abort", help="stop a run and everything it started"); a.add_argument("run_id")
     rp = sub.add_parser("report", help="print the report of a run"); rp.add_argument("run_id")
+    rv = sub.add_parser("review", help="review a branch made outside a run (e.g. finished by hand)")
+    rv.add_argument("head", help="branch or commit to review")
+    rv.add_argument("--repo", default=".")
+    rv.add_argument("--author", required=True,
+                    help="who wrote the change (model or agent name, e.g. claude, qwen4:35b-a3b, human); "
+                         "the reviewer is never of the same family")
+    rv.add_argument("--base", help="commit the change starts from (default: the plan's base)")
+    rv.add_argument("--plan", help="plan file with the task's goal, criteria, gate and hidden tests")
+    rv.add_argument("--task", help="task id in the plan")
+    rv.add_argument("--goal", help="requirement text, when there is no plan")
+    rv.add_argument("--no-checks", action="store_true", help="skip the gate and hidden tests")
     sub.add_parser("doctor", help="check the environment")
     sub.add_parser("mcp", help="serve the MCP tools on stdio (for Claude Code / Antigravity)")
     w = sub.add_parser("_worker", help=argparse.SUPPRESS); w.add_argument("run_id")
@@ -161,6 +213,11 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "report":
         rec = _state(cfg).run(args.run_id)
         print(rec["report"] if rec and rec["report"] else "no report yet")
+    elif args.cmd == "review":
+        res = review_cmd(cfg, args.repo, args.head, args.author, args.base, args.plan, args.task, args.goal,
+                         not args.no_checks)
+        print(json.dumps(res, indent=1, ensure_ascii=False))
+        return 0 if res["verdict"] == "approved" and res.get("checks", "passed") == "passed" else 1
     elif args.cmd == "doctor":
         res = doctor(cfg)
         print(json.dumps(res, indent=1))

@@ -1,0 +1,261 @@
+"""The executor's note file, declared test changes, BLOCKED claims, gate diagnosis and `orq review`.
+
+The repo here reproduces, in miniature, the case seen on 2026-12-07: a task that deliberately changes behaviour an
+existing test pins down (here: an existing test expects f() == 1 and the task makes f() return 2).
+"""
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from test_units import git_repo
+
+from orq import cloud, config, sandbox
+from orq import plan as plan_mod
+from orq.cloud import CloudResult
+from orq.engine import NOTE_FILE, Engine, attempts_text, take_note
+from orq.state import State
+
+PINNED = ("import unittest\nfrom m import f\n"
+          "class T(unittest.TestCase):\n"
+          "    def test_f_is_one(self): self.assertEqual(f(), 1)\n")
+UPDATED = PINNED.replace("assertEqual(f(), 1)", "assertEqual(f(), 2)")
+FIXED = "def f():\n    return 2\n"
+
+
+class FakeMem:
+    def release_idle(self, keep=frozenset()):
+        return []
+
+
+class Harness:
+    """One run of a one-task plan with fake executors, advisor and reviewers (no model, no network)."""
+
+    def __init__(self, existing_test=PINNED, base_code="def f():\n    return 1\n"):
+        self.tmp = Path(tempfile.mkdtemp(prefix="orq-n-"))
+        self.repo = git_repo({"m.py": base_code, "tests/test_m.py": existing_test})
+        acc = self.tmp / "acc" / "tests"
+        acc.mkdir(parents=True)
+        (acc / "test_hidden_m.py").write_text("import unittest\nfrom m import f\n"
+                                              "class H(unittest.TestCase):\n"
+                                              "    def test(self): self.assertEqual(f(), 2)\n")
+        self.pf = self.tmp / "plan.json"
+        self.pf.write_text(json.dumps({"title": "f returns 2", "tasks": [{
+            "id": "t1", "goal": "Make f() return 2", "criteria": ["f() returns 2"],
+            "gate": ["python3 -m unittest discover -s tests"],
+            "acceptance": {"dir": str(self.tmp / "acc"),
+                           "command": "python3 -m unittest discover -s tests -p 'test_hidden*.py'"}}]}))
+        self.cfg = copy.deepcopy(config.DEFAULTS)
+        self.cfg["paths"]["state"] = str(self.tmp / "state")
+        self.cfg["sandbox"]["enabled"] = sandbox.available()
+        self.st = State(self.tmp / "state" / "orq.db")
+        self.eng = Engine(self.cfg, self.st, mem=FakeMem())
+        self.rounds, self.prompts, self.advisor_prompts, self.reviews = [], [], [], []
+        self.cause, self.verdict = "code", "APPROVE"
+
+    def run(self, local, cloud_round=None):
+        def fake_local(run_id, task, wt, model, prompt, n):
+            self.rounds.append(model)
+            self.prompts.append(prompt)
+            local(wt, n)
+            return "exit:0", True
+
+        def fake_execute(agent, prompt, model, wt, sandboxed=True, supervisor=None):
+            self.rounds.append("cloud:" + agent)
+            self.prompts.append(prompt)
+            if cloud_round:
+                cloud_round(wt)
+            return CloudResult(True, None, "", 1.0, safe=True)
+
+        def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.HINT_SCHEMA:
+                self.advisor_prompts.append(prompt)
+                return CloudResult(True, {"hint": "look again", "restart": False, "cause": self.cause}, "", 1.0)
+            self.reviews.append((agent, prompt))
+            return CloudResult(True, {"verdict": self.verdict, "reasons": ["ok"], "probe": None}, "", 1.0)
+
+        self.eng.local_round = fake_local
+        orig = (cloud.ask_json, cloud.execute)
+        cloud.ask_json, cloud.execute = fake_ask, fake_execute
+        try:
+            self.st.add_run("r1", str(self.pf), str(self.repo))
+            res = self.eng.run("r1", plan_mod.load(self.pf, self.repo), self.repo)
+        finally:
+            cloud.ask_json, cloud.execute = orig
+        return res["t1"], self.st.tasks("r1")[0]
+
+    def branch_files(self, branch):
+        r = subprocess.run(["git", "-C", str(self.repo), "ls-tree", "-r", "--name-only", branch],
+                           capture_output=True, text=True)
+        return r.stdout.split()
+
+
+def write(wt, files):
+    for name, body in files.items():
+        (wt / name).write_text(body)
+
+
+class NoteFileTest(unittest.TestCase):
+    def test_take_note_parses_and_deletes(self):
+        wt = Path(tempfile.mkdtemp())
+        (wt / NOTE_FILE).write_text("intro text\n- TEST-CHANGED: test_a - superseded\nblocked: spec says X\n"
+                                    "TEST-CHANGED:\n")
+        note = take_note(wt)
+        self.assertEqual(note.tests, ["test_a - superseded"])
+        self.assertEqual(note.blocked, ["spec says X"])
+        self.assertFalse((wt / NOTE_FILE).exists())
+        self.assertIsNone(take_note(wt))
+
+    def test_repeated_failure_is_called_out(self):
+        sig = ("gate", ("test_x",))
+        self.assertNotIn("same way", attempts_text([("- round 1", sig)]))
+        self.assertIn("last 2 rounds failed the same way", attempts_text([("- round 1", sig), ("- round 2", sig)]))
+        self.assertNotIn("same way", attempts_text([("- round 1", sig), ("- round 2", ("gate", ("test_y",)))]))
+
+
+class DeclaredTestChangeTest(unittest.TestCase):
+    def test_declared_change_to_a_superseded_test_goes_to_a_person(self):
+        h = Harness()
+        status, t = h.run(lambda wt, n: write(wt, {"m.py": FIXED, "tests/test_m.py": UPDATED,
+                                                   NOTE_FILE: "TEST-CHANGED: test_f_is_one - f now returns 2\n"}))
+        self.assertEqual(status, "needs_human")
+        self.assertEqual(len(h.rounds), 1)
+        self.assertEqual(len(h.reviews), 1, "an edited existing test always gets a review")
+        self.assertIn("Existing test code was changed", h.reviews[0][1])
+        self.assertIn("test_f_is_one - f now returns 2", " ".join(t["detail"]["reasons"]))
+        files = h.branch_files(t["branch"])
+        self.assertIn("m.py", files)
+        self.assertNotIn(NOTE_FILE, files, "the note file is never committed")
+        log = subprocess.run(["git", "-C", str(h.repo), "log", "-1", "--format=%b", t["branch"]],
+                             capture_output=True, text=True).stdout
+        self.assertIn("Tests changed on purpose", log)
+
+    def test_undeclared_change_that_fails_the_original_test_is_still_tampering(self):
+        h = Harness()
+        status, _t = h.run(lambda wt, n: write(wt, {"m.py": FIXED, "tests/test_m.py": UPDATED}))
+        self.assertEqual(status, "failed")
+        self.assertIn("declare it", h.prompts[1], "the executor is told how to do it properly")
+
+    def test_added_tests_alone_do_not_force_a_review(self):
+        h = Harness(existing_test=PINNED.replace("assertEqual(f(), 1)", "assertIsInstance(f(), int)"))
+        extra = "    def test_two(self): self.assertEqual(f(), 2)\n"
+        status, t = h.run(lambda wt, n: write(wt, {"m.py": FIXED,
+                                                   "tests/test_m.py": (wt / "tests/test_m.py").read_text() + extra}))
+        self.assertEqual(status, "passed")
+        self.assertEqual(t["detail"]["review"], "not_reviewed")
+
+
+class BlockedTest(unittest.TestCase):
+    def test_blocked_from_the_cloud_rung_stops_the_ladder(self):
+        h = Harness()
+        status, t = h.run(lambda wt, n: None,
+                          cloud_round=lambda wt: write(wt, {NOTE_FILE: "BLOCKED: test_f_is_one pins f()==1\n"}))
+        self.assertEqual(status, "needs_human")
+        self.assertEqual(t["detail"]["stage"], "blocked")
+        self.assertIn("test_f_is_one pins", t["detail"]["reason"])
+        self.assertEqual(h.rounds[-1], "cloud:claude")
+
+    def test_blocked_from_a_local_rung_stops_only_if_the_advisor_agrees(self):
+        note = {NOTE_FILE: "BLOCKED: the existing test expects 1\n"}
+        h = Harness()
+        h.cause = "test"
+        status, t = h.run(lambda wt, n: write(wt, note))
+        self.assertEqual((status, t["detail"]["stage"]), ("needs_human", "blocked"))
+        self.assertEqual(len(h.rounds), 1)
+        self.assertIn("the existing test expects 1", h.advisor_prompts[0])
+
+        h2 = Harness()
+        h2.cause = "code"                       # the advisor disagrees: keep climbing
+        status2, _t = h2.run(lambda wt, n: write(wt, note) if n == 1 else write(wt, {"m.py": FIXED,
+                             "tests/test_m.py": UPDATED, NOTE_FILE: "TEST-CHANGED: test_f_is_one - now 2\n"}))
+        self.assertEqual(status2, "needs_human")
+        self.assertGreater(len(h2.rounds), 1)
+
+    def test_blocked_with_a_passing_check_is_ignored(self):
+        h = Harness(existing_test=PINNED.replace("assertEqual(f(), 1)", "assertIsInstance(f(), int)"))
+        status, _t = h.run(lambda wt, n: write(wt, {"m.py": FIXED, NOTE_FILE: "BLOCKED: not sure\n"}))
+        self.assertEqual(status, "passed")
+        self.assertEqual(h.advisor_prompts, [])
+
+
+class GateDiagnosisTest(unittest.TestCase):
+    def test_failing_existing_test_is_named_as_passing_on_base(self):
+        h = Harness()
+        h.run(lambda wt, n: write(wt, {"m.py": FIXED}))
+        self.assertIn("passed on the base commit and fail now", h.prompts[1])
+        self.assertIn("test_f_is_one", h.prompts[1])
+        self.assertIn("Attempts so far", h.prompts[1])
+        self.assertIn("last 2 rounds failed the same way", h.prompts[2])
+
+    def test_red_baseline_stops_after_one_round(self):
+        broken = PINNED.replace("assertEqual(f(), 1)", "assertEqual(f(), 7)")
+        h = Harness(existing_test=broken)
+        status, t = h.run(lambda wt, n: write(wt, {"m.py": FIXED}))
+        self.assertEqual((status, t["detail"]["stage"]), ("needs_human", "base_red"))
+        self.assertEqual(len(h.rounds), 1)
+
+
+class InlineRustTestEditTest(unittest.TestCase):
+    def test_only_changed_old_lines_inside_cfg_test_count(self):
+        from orq import verify
+        src = "fn a() -> i32 { 1 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() { assert_eq!(1, 1); }\n}\n"
+        repo = git_repo({"src/lib.rs": src})
+        base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True,
+                              text=True).stdout.strip()
+        lib = repo / "src/lib.rs"
+        lib.write_text(src.replace("{ 1 }", "{ 2 }") + "#[test]\nfn added() {}\n")   # code change + new test
+        _l, pairs, _p = verify.diff_stats(repo, base)
+        self.assertEqual(verify.edited_inline_tests(repo, base, pairs), [])
+        lib.write_text(src.replace("assert_eq!(1, 1)", "assert!(true)"))              # weakens a test
+        _l, pairs, _p = verify.diff_stats(repo, base)
+        self.assertEqual(verify.edited_inline_tests(repo, base, pairs), ["src/lib.rs:6"])
+
+
+class ReviewBranchTest(unittest.TestCase):
+    def test_review_of_a_hand_made_branch_keeps_the_family_rule(self):
+        h = Harness()
+        subprocess.run(["git", "-C", str(h.repo), "checkout", "-qb", "manual"], check=True)
+        write(h.repo, {"m.py": FIXED, "tests/test_m.py": UPDATED})
+        subprocess.run(["git", "-C", str(h.repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam",
+                        "by hand"], check=True)
+        task = plan_mod.load(h.pf, h.repo).tasks[0]
+        seen = []
+
+        def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            seen.append(agent)
+            return CloudResult(True, {"verdict": "APPROVE", "reasons": ["fine"], "probe": None}, "", 1.0)
+
+        orig = cloud.ask_json
+        cloud.ask_json = fake_ask
+        try:
+            out = h.eng.review_branch(h.repo, "manual~1", "manual", task, author="claude")
+        finally:
+            cloud.ask_json = orig
+        self.assertEqual(seen, ["agy"], "a change written by Claude is never reviewed by Claude")
+        self.assertEqual(out["verdict"], "approved")
+        self.assertEqual(out["checks"], "passed")
+        self.assertEqual(out["test_edits"], ["tests/test_m.py:4"])
+        self.assertFalse((Path(h.cfg["paths"]["state"]) / "reviews" / out["review_id"]).exists())
+
+
+
+class SharedBuildDirTest(unittest.TestCase):
+    def test_warns_only_when_an_active_run_of_the_same_repo_shares_the_target_dir(self):
+        import os
+
+        from orq.cli import shared_build_dir_warning
+        h = Harness()
+        h.st.add_run("other", "p.json", "/repo")
+        h.st.update_run("other", status="running", pid=os.getpid())
+        self.assertEqual(shared_build_dir_warning(h.cfg, h.st, "/repo"), "")         # no CARGO_TARGET_DIR
+        h.cfg["sandbox"]["env"] = {"CARGO_TARGET_DIR": "/tmp/t"}
+        self.assertIn("other", shared_build_dir_warning(h.cfg, h.st, "/repo"))
+        self.assertEqual(shared_build_dir_warning(h.cfg, h.st, "/elsewhere"), "")
+
+if __name__ == "__main__":
+    unittest.main()

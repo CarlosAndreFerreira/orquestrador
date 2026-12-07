@@ -54,6 +54,29 @@ plan.json ──▶ orq (state machine, SQLite)
   - If the hidden tests do not compile against the code, it gets the compiler's error lines instead. They name
     what is missing, such as a function or a field.
   - With `acceptance_feedback = "full"` it gets the whole output, and with `"none"` nothing.
+- **What the executor hears when the gate fails:** the output tail, plus which failing tests already existed
+  and passed on the base commit. orq runs the gate on the base commit once per task, only at the first gate
+  failure that names tests, so a task that passes in round 1 does not pay for it.
+  - For a test that passed on base, the executor must first decide the cause: its change broke the test, or
+    the task deliberately changes what the test pins down.
+  - If the gate already fails on the base commit, no executor can fix that. The task ends as `needs_human`
+    (stage `base_red`) after one round.
+  - Every prompt lists the earlier rounds and their failing tests. When the last rounds failed the same way,
+    the prompt says so: the approach does not work.
+- **The note file (`.orq-note.md`):** the executor's way to tell orq something. orq reads it after each round
+  and deletes it before any check, so it never reaches the hidden tests, the reviewer or a commit.
+  - `TEST-CHANGED: <test> - <why>`: the task supersedes what an existing test expects, and the executor updated
+    the test minimally. The change still gets a review, and the task ends as `needs_human`: a person confirms
+    the test change. Without this line, an edited protected test that fails in its original version is
+    tampering, as before.
+  - `BLOCKED: <what contradicts what>`: the task cannot be done as written. From the cloud rung this stops the
+    ladder (`needs_human`, stage `blocked`). From a local rung it stops only if the advisor agrees that a test
+    or the task must change; otherwise the ladder continues. With a passing check, orq ignores it.
+  - Why: on 2026-12-07 two rounds (Claude Sonnet and kat-coder) found that a task superseded an existing test
+    and said so in their final message. orq did not read that message and climbed the whole ladder.
+- **Edited existing tests always get a review.** This covers changed or removed lines in protected test files
+  and in Rust inline tests (`#[cfg(test)]`). The reviewer is told where the edits are. New tests added to an
+  existing file do not count.
 - **Executors (the user's choice, 2026-12-05):**
   - `qwen4:35b-a3b` is the primary;
   - `kat-coder:35b` is the backup;
@@ -119,6 +142,16 @@ bin/orq doctor
 3. **Look at the result.** Each passed task is one commit on branch `orq/<run>/<task>`. orq never merges.
    You decide. The branch of a dependent task also holds its dependencies' commits, so merging it brings them
    too.
+4. **Review work finished by hand** with the same reviewer, family rule and probe as a run, plus the task's
+   gate and hidden tests:
+
+   ```bash
+   bin/orq review my-branch --repo /path/to/repo --plan plan.json --task <id> --author claude
+   bin/orq review my-branch --repo /path/to/repo --base main --goal "what the change must do" --author human
+   ```
+
+   `--author` names who wrote the change; the reviewer is never of the same family. Use it when you finish a
+   failed task yourself, so your fix gets an independent review too.
 
 ### From Claude Code, Antigravity or your phone
 

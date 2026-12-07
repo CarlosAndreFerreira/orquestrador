@@ -9,6 +9,7 @@ Agent-written code is executed here, so every command runs in the sandbox withou
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -114,3 +115,60 @@ def ignored_files(worktree: Path, entries: list[str]) -> list[str]:
     r = subprocess.run(["git", "-C", str(worktree), "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
                         "--", *specs], capture_output=True, text=True)
     return [f for f in r.stdout.split("\0") if f]
+
+
+_CFG_TEST_RE = re.compile(r"^\s*#\[cfg\(test\)\]", re.M)
+_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+", re.M)
+
+
+def changed_old_lines(worktree: Path, base: str, path: str, from_line: int = 1) -> list[str]:
+    """"path:line" for each hunk that changes or removes lines of the base version at or after from_line
+    (hunks that only add lines are skipped). Run after diff_stats, which stages the worktree."""
+    d = subprocess.run(["git", "-C", str(worktree), "diff", "--cached", "-U0", base, "--", path],
+                       capture_output=True, text=True, errors="replace").stdout
+    out = []
+    for h in _HUNK_RE.finditer(d):
+        start, count = int(h.group(1)), int(h.group(2) or 1)
+        if count > 0 and start >= from_line:
+            out.append(f"{path}:{start}")
+    return out
+
+
+def edited_inline_tests(worktree: Path, base: str, name_status: list[tuple[str, str]]) -> list[str]:
+    """"path:line" of existing lines changed or removed inside Rust inline test code (after the first
+    `#[cfg(test)]` of the base version). Lines only added are new tests and do not count. A heuristic: code after
+    a test module also counts, which errs toward review, never toward silence. Run after diff_stats (it stages)."""
+    found: list[str] = []
+    for st, path in name_status:
+        if st[:1] != "M" or not path.endswith(".rs"):
+            continue
+        old = subprocess.run(["git", "-C", str(worktree), "show", f"{base}:{path}"], capture_output=True,
+                             text=True, errors="replace")
+        m = _CFG_TEST_RE.search(old.stdout) if old.returncode == 0 else None
+        if not m:
+            continue
+        found += changed_old_lines(worktree, base, path, old.stdout.count("\n", 0, m.start()) + 1)
+    return found
+
+
+def exists_in_base(worktree: Path, base: str, name: str) -> bool:
+    """Whether a test name (its last `::`, `.` or `/` segment) appears as a word in the base commit."""
+    word = re.split(r"::|[./ ]", name.strip().rstrip(")"))[-1].strip("()")
+    if not word:
+        return False
+    r = subprocess.run(["git", "-C", str(worktree), "grep", "-q", "-w", "-F", word, base, "--"], capture_output=True)
+    return r.returncode == 0
+
+
+def gate_on_base(worktree: Path, base: str, commands: list[str], timeout: float = 600,
+                 sandboxed: bool = True) -> Check:
+    """Run the gate on a checkout of the base commit (a temporary worktree of the task clone)."""
+    with tempfile.TemporaryDirectory(prefix="orq-basegate-") as t:
+        wt = Path(t) / "base"
+        subprocess.run(["git", "-C", str(worktree), "worktree", "add", "--detach", str(wt), base],
+                       check=True, capture_output=True)
+        try:
+            return _run_checks(commands, wt, timeout, sandboxed)
+        finally:
+            subprocess.run(["git", "-C", str(worktree), "worktree", "remove", "--force", str(wt)],
+                           capture_output=True)

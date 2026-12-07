@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from orq import cloud, pi, policy, verify
@@ -19,13 +20,53 @@ from orq.plan import Plan, Task
 from orq.resources import MemoryManager
 from orq.state import State
 
+# The executor's way to tell orq something. orq reads it after every round and deletes it before any check, so it
+# never reaches the gate, the hidden tests, the reviewer or a commit. A file works the same in every harness (Pi,
+# OpenCode, Claude, agy); the final chat message does not reach orq. Seen 2026-12-07: two rounds found that a task
+# superseded an existing test and said so in their final message; orq never read it and climbed the whole ladder.
+NOTE_FILE = ".orq-note.md"
+
 RULES = (
     "Rules:\n"
     "- Work only inside this repository.\n"
     "- Do not delete, skip or weaken existing tests, and do not edit the gate configuration.\n"
+    "- If the task deliberately changes behaviour that an existing test pins down, you may update that test "
+    "minimally: keep what it checks and change only the expectation the task supersedes. Declare it in the note "
+    "file. A person will confirm the change.\n"
     "- When the gate commands pass and the criteria are met, stop. Do not run the gate again and again.\n"
-    "- If something in the task is unclear or contradicts the tests, stop and say so instead of guessing.\n"
+    "- If the task cannot be done as written (it is unclear, or it contradicts the tests in a way the rule above "
+    "does not cover), stop and declare it in the note file instead of guessing.\n"
+    f"Note file: only when needed, write `{NOTE_FILE}` at the repository root, one item per line:\n"
+    "  TEST-CHANGED: <test name> - <why the task supersedes its old expectation>\n"
+    "  BLOCKED: <what contradicts what, and the change you propose>\n"
+    "orq reads and removes this file after your turn; it is never committed.\n"
 )
+
+
+@dataclass
+class Note:
+    blocked: list[str] = field(default_factory=list)
+    tests: list[str] = field(default_factory=list)
+
+
+def take_note(wt: Path) -> Note | None:
+    """Read and delete the executor's note file. Lines without a known prefix are ignored."""
+    f = wt / NOTE_FILE
+    if not f.is_file() or f.is_symlink():
+        f.unlink(missing_ok=True)
+        return None
+    text = f.read_text(errors="replace")[:20000]
+    f.unlink()
+    note = Note()
+    for raw in text.splitlines():
+        line = raw.strip().lstrip("-*").strip()
+        key, _, rest = line.partition(":")
+        key, rest = key.strip().upper(), rest.strip()[:500]
+        if key == "BLOCKED" and rest:
+            note.blocked.append(rest)
+        elif key == "TEST-CHANGED" and rest:
+            note.tests.append(rest)
+    return note
 
 
 def truncate_lines(text: str, max_chars: int = 8000) -> str:
@@ -64,8 +105,21 @@ def worktree_handoff(wt: Path, base: str, round_status: str, reset: bool = False
     return "\n".join(parts)
 
 
+def attempts_text(attempts: list[tuple[str, tuple]]) -> str:
+    """One line per finished round, and a warning when the last rounds failed the same way: a repeated identical
+    failure means the approach is wrong, and a fresh model given only the latest output tends to repeat it."""
+    lines = [a for a, _sig in attempts[-8:]]
+    same = 1
+    while same < len(attempts) and attempts[-same - 1][1] == attempts[-1][1]:
+        same += 1
+    if same >= 2:
+        lines.append(f"The last {same} rounds failed the same way: that approach does not work. Find the cause "
+                     "before editing again (your code, the test, or the task itself).")
+    return "\n".join(lines)
+
+
 def exec_prompt(task: Task, skill: str, history: list[str], hint: str | None,
-                handoff: str | None = None) -> str:
+                handoff: str | None = None, attempts: list[tuple[str, tuple]] | None = None) -> str:
     parts = [f"Task: {task.goal}"]
     if task.criteria:
         parts.append("Acceptance criteria:\n" + "\n".join(f"- {c}" for c in task.criteria))
@@ -77,6 +131,8 @@ def exec_prompt(task: Task, skill: str, history: list[str], hint: str | None,
     parts.append(RULES)
     if handoff:
         parts.append("Worktree state:\n" + handoff)
+    if attempts:
+        parts.append("Attempts so far:\n" + attempts_text(attempts))
     if history:
         parts.append("Previous attempts failed. Latest result:\n" + history[-1][-3000:])
     if hint:
@@ -187,7 +243,7 @@ class Engine:
         return [p for _, p in changed]
 
     # ---------------------------------------------------------------- one check of the current worktree
-    def check(self, task: Task, wt: Path, base: str) -> tuple[bool, str, str]:
+    def check(self, task: Task, wt: Path, base: str, declared: list[str] | tuple = ()) -> tuple[bool, str, str]:
         harness = [f"{st.rstrip('!')} {path}" for st, path in self.harness_changes(wt, base)]
         if harness:
             return False, "tampering", ("Agent configuration files were changed (not allowed; they were put back): "
@@ -204,12 +260,53 @@ class Engine:
         if bad:
             return False, "tampering", "Protected files were deleted or renamed: " + ", ".join(bad)
         edited = policy.modified_protected(self.cfg, pairs)
-        if edited:
+        if edited and not declared:
+            # A declared test change is allowed through, and finish() hands the result to a person.
             o = verify.original_tests_pass(wt, base, edited, task.gate, sandboxed=self.sandboxed)
             if not o.ok:
                 return False, "tampering", ("Protected files were changed and the code fails their original "
-                                            "version: " + ", ".join(edited) + "\n" + o.output[-1500:])
+                                            "version: " + ", ".join(edited) + ". If the task deliberately changes "
+                                            "what such a test checks, keep the change minimal and declare it "
+                                            f"(TEST-CHANGED in {NOTE_FILE}); otherwise fix the code instead.\n"
+                                            + o.output[-1500:])
         return True, "passed", ""
+
+    def test_edits(self, wt: Path, base: str) -> list[str]:
+        """Existing test lines the change edits or removes, in protected test files and in Rust inline tests.
+        New tests added to an existing file do not count (agents following tdd-loop do that all the time)."""
+        _l, pairs, _p = verify.diff_stats(wt, base)
+        out = []
+        for path in policy.modified_protected(self.cfg, pairs):
+            out += verify.changed_old_lines(wt, base, path)
+        return out + verify.edited_inline_tests(wt, base, pairs)
+
+    def explain_gate(self, task: Task, wt: Path, base: str, out: str, memo: dict) -> tuple[str, bool]:
+        """Gate feedback that says which failing tests passed on the base commit. The base gate runs once per task,
+        only on the first gate failure that names tests (tasks that pass in round 1 never pay for it).
+        Returns (message, base_is_red)."""
+        names = failing_test_names(out)
+        if not names:
+            return f"gate failed:\n{out[-3000:]}", False
+        if "base" not in memo:
+            b = verify.gate_on_base(wt, base, task.gate, sandboxed=self.sandboxed)
+            memo["base"] = (b.ok, failing_test_names(b.output) if not b.ok else [])
+        base_ok, base_failing = memo["base"]
+        if not base_ok:
+            return ("The gate already fails on the base commit" +
+                    (f" ({', '.join(base_failing[:10])})" if base_failing else "") +
+                    ", so it cannot pass because of anything in this task.\n" + out[-2000:]), True
+        old = [n for n in names if verify.exists_in_base(wt, base, n)]
+        new = [n for n in names if n not in old]
+        parts = ["gate failed."]
+        if old:
+            parts.append("These existing tests passed on the base commit and fail now: " + ", ".join(old[:10]) +
+                         ". Before editing, decide which case it is: (a) your change broke behaviour they protect, "
+                         "so fix the code; or (b) the task deliberately changes the behaviour they pin down, so "
+                         f"update the test minimally and declare it (TEST-CHANGED in {NOTE_FILE}). Never weaken a "
+                         "test just to make it pass.")
+        if new:
+            parts.append("New tests that fail: " + ", ".join(new[:10]) + ".")
+        return "\n".join(parts) + "\n" + out[-3000:], False
 
     # ---------------------------------------------------------------- executors
     def local_round(self, run_id: str, task: Task, wt: Path, model: str, prompt: str, n: int) -> tuple[str, bool]:
@@ -266,7 +363,8 @@ class Engine:
                          r.seconds, "ok" if r.ok else r.error, status=r.status, calls=r.calls, safe=r.safe)
         return ("ok" if r.ok else r.error), r.safe
 
-    def advise(self, run_id: str, task: Task, wt: Path, step: policy.Step, base: str, last: str) -> dict | None:
+    def advise(self, run_id: str, task: Task, wt: Path, step: policy.Step, base: str, last: str,
+               blocked: list[str] | tuple = (), attempts: list | None = None) -> dict | None:
         self.restore_harness(run_id, task, wt, base)
         _l, _p, patch = verify.diff_stats(wt, base)
         prompt = (f"A local coding model is stuck on this task. Give it short, concrete advice. You are read-only: "
@@ -274,7 +372,13 @@ class Engine:
                   f"the latest check result are below; read repository files with your file tools only if you need "
                   f"more context.\n\n"
                   f"Task: {task.goal}\nCriteria:\n" + "\n".join(f"- {c}" for c in task.criteria) +
-                  f"\n\nIts current diff:\n{patch[-12000:]}\n\nLatest check result:\n{last[-4000:]}\n")
+                  f"\n\nIts current diff:\n{patch[-12000:]}\n\nLatest check result:\n{last[-4000:]}\n" +
+                  (f"\nAttempts so far:\n{attempts_text(attempts)}\n" if attempts else "") +
+                  ("\nThe model stopped and says the task cannot be done as written:\n" +
+                   "\n".join(f"- {b}" for b in blocked) +
+                   "\nJudge that claim. Set cause to \"test\" or \"spec\" only if it is right (an existing test or "
+                   "the task itself must change); \"code\" if the model should keep working.\n" if blocked else "") +
+                  "\nAlso set cause: where the problem is (code, test, spec, or unclear).\n")
         tries = [(step.agent, step.model, step.effort)] + [
             (f["agent"], f.get("model", ""), f.get("effort", "")) for f in self.cfg.get("advisor_fallback", [])
             if f["agent"] != step.agent]
@@ -297,7 +401,9 @@ class Engine:
             r = cloud.ask_json(agent, prompt, cloud.HINT_SCHEMA, model, wt, read_only_tools=True,
                                sandboxed=self.sandboxed, effort=effort)
             self.state.event("advisor", run_id, task.id, agent, model, r.tokens_in, r.tokens_out, r.seconds,
-                             "ok" if r.ok and r.data else "error", error=r.error[:300], effort=effort)
+                             "ok" if r.ok and r.data else "error", error=r.error[:300], effort=effort,
+                             hint=str((r.data or {}).get("hint", ""))[:600], cause=(r.data or {}).get("cause", ""),
+                             blocked=bool(blocked))
             if r.ok and r.data:
                 return r.data
             if cloud.unavailable(r.error):
@@ -305,7 +411,8 @@ class Engine:
         return None
 
     # ---------------------------------------------------------------- review (the police)
-    def review(self, run_id: str, task: Task, wt: Path, base: str, author: str) -> tuple[str, list[str]]:
+    def review(self, run_id: str, task: Task, wt: Path, base: str, author: str,
+               test_notes: list[str] | tuple = ()) -> tuple[str, list[str]]:
         self.restore_harness(run_id, task, wt, base)     # check() already refused such changes; defence in depth
         _l, _p, patch = verify.diff_stats(wt, base)
         # Reviewers run read-only: a reviewer that tries a shell command is blocked and agy then ends with no
@@ -315,7 +422,11 @@ class Engine:
                   f"below. The gate and hidden acceptance tests already passed.\n"
                   f"Answer SUSPECT only for a concrete defect, and then give a shell command that fails because "
                   f"of it (probe). Otherwise APPROVE.\n\nRequirement: {task.goal}\nCriteria:\n" +
-                  "\n".join(f"- {c}" for c in task.criteria) + f"\n\nDiff against {base[:12]}:\n{patch[-20000:]}\n")
+                  "\n".join(f"- {c}" for c in task.criteria) +
+                  ("\n\nExisting test code was changed:\n" + "\n".join(f"- {t}" for t in test_notes) +
+                   "\nCheck each change: it must not weaken what the test checks, and the requirement must need "
+                   "it. A weakened test is a concrete defect.\n" if test_notes else "") +
+                  f"\n\nDiff against {base[:12]}:\n{patch[-20000:]}\n")
         notes = []
         for who in policy.reviewers(self.cfg, author):          # never the author's family; next one if unavailable
             if who in self.down:
@@ -391,18 +502,24 @@ class Engine:
                     depends_on=task.depends_on)
         history, hint, handoff, author, escalated, n = [], None, None, None, False, 0
         last_handoff = None
+        attempts: list[tuple[str, tuple]] = []   # (line for the prompt, failure signature)
+        declared: list[str] = []                  # tests the executor says the task supersedes (TEST-CHANGED)
+        memo: dict = {}                           # base gate result, computed at most once
         skill = cfg["skills"].get("execute", "")
         feedback = cfg.get("acceptance_feedback", "summary")
-        for i, step in enumerate(policy.ladder(cfg)):
+        steps = policy.ladder(cfg)
+        advisor_step = next((s for s in steps if s.kind == "advisor"), None)
+        for i, step in enumerate(steps):
             if step.kind == "advisor":
                 if history:
-                    adv = self.advise(run_id, task, wt, step, base, history[-1])
+                    adv = self.advise(run_id, task, wt, step, base, history[-1], attempts=attempts)
                     hint = (adv or {}).get("hint")
                     if adv and adv.get("restart"):
                         if last_handoff is not None:
                             handoff = worktree_handoff(wt, base, last_handoff, reset=True)
                             last_handoff = None
                         self.reset(wt, base)
+                        declared = []
                 continue
             if step.with_hint and not hint:
                 continue
@@ -410,11 +527,14 @@ class Engine:
                 if last_handoff is not None:
                     handoff = worktree_handoff(wt, base, last_handoff, reset=True)
                 self.reset(wt, base)
+                declared = []
             escalated = escalated or i > 0
             for _ in range(step.rounds):
                 n += 1
                 self.restore_harness(run_id, task, wt, base)
-                prompt = exec_prompt(task, skill, history, hint if step.with_hint else None, handoff=handoff)
+                (wt / NOTE_FILE).unlink(missing_ok=True)
+                prompt = exec_prompt(task, skill, history, hint if step.with_hint else None, handoff=handoff,
+                                     attempts=attempts)
                 if step.kind == "local":
                     round_status, safe = self.local_round(run_id, task, wt, step.model, prompt, n)
                     if not safe:
@@ -426,35 +546,107 @@ class Engine:
                         st.set_task(run_id, task.id, "unsafe_stop", reason=f"{step.agent} did not stop cleanly")
                         raise RuntimeError(f"task {task.id}: cloud round {n} did not stop cleanly; run aborted")
                 author = step.model if step.kind == "local" else step.agent
-                ok, stage, out = self.check(task, wt, base)
+                note = take_note(wt)
+                if note:
+                    st.event("note", run_id, task.id, author, outcome="blocked" if note.blocked else "tests",
+                             blocked=note.blocked, tests=note.tests)
+                    if note.tests:
+                        declared = note.tests
+                ok, stage, out = self.check(task, wt, base, declared)
                 st.event("check", run_id, task.id, outcome=stage)
-                if ok:
-                    return self.finish(run_id, plan, task, wt, repo, base, author, escalated)
-                history.append(failure_summary(stage, out, feedback))
+                if ok:      # a BLOCKED claim with a passing check is ignored: the work is done
+                    return self.finish(run_id, plan, task, wt, repo, base, author, escalated, declared)
+                if stage == "gate":
+                    msg, base_red = self.explain_gate(task, wt, base, out, memo)
+                    if base_red:    # red baseline: no executor can fix this (tdd-loop: stop and report)
+                        st.set_task(run_id, task.id, "needs_human", author=author, stage="base_red",
+                                    reason=msg[:1500])
+                        self.cleanup(repo, wt, keep=True)
+                        return "needs_human"
+                else:
+                    msg = failure_summary(stage, out, feedback)
+                history.append(msg)
+                names = tuple(failing_test_names(out)) if stage in ("gate", "acceptance") else ()
+                attempts.append((f"- round {n} ({author}, {round_status}): {stage} failed" +
+                                 (f": {', '.join(names[:5])}" if names else ""), (stage, names)))
+                if note and note.blocked and self.confirm_blocked(run_id, task, wt, step, advisor_step, base,
+                                                                  msg, note.blocked, attempts):
+                    st.set_task(run_id, task.id, "needs_human", author=author, stage="blocked",
+                                reason="; ".join(note.blocked)[:1500], last=msg[-1500:])
+                    self.cleanup(repo, wt, keep=True)
+                    return "needs_human"
                 last_handoff = round_status
                 handoff = worktree_handoff(wt, base, round_status, reset=False)
         st.set_task(run_id, task.id, "failed", author=author, last=history[-1][-1500:] if history else "")
         self.cleanup(repo, wt, keep=True)
         return "failed"
 
-    def finish(self, run_id, plan, task, wt, repo, base, author, escalated) -> str:
+    def confirm_blocked(self, run_id, task, wt, step, advisor_step, base, last, blocked, attempts) -> bool:
+        """Should a BLOCKED claim stop the ladder? From a cloud rung, yes: it is the strongest executor and the
+        claim is the answer the rules ask for. From a local rung, only if the advisor agrees that an existing test
+        or the task itself must change; a weak model must not be able to give up early on a merely hard task."""
+        if step.kind == "cloud":
+            return True
+        if advisor_step is None:
+            return False
+        adv = self.advise(run_id, task, wt, advisor_step, base, last, blocked=blocked, attempts=attempts)
+        return bool(adv) and adv.get("cause") in ("test", "spec")
+
+    def finish(self, run_id, plan, task, wt, repo, base, author, escalated, declared=()) -> str:
         lines, pairs, _ = verify.diff_stats(wt, base)
         level = policy.risk(self.cfg, lines, [p for _, p in pairs])
+        edits = self.test_edits(wt, base)
+        notes = ([f"declared by the executor: {d}" for d in declared] +
+                 [f"edited existing test code: {e}" for e in edits[:20]])
         verdict, reasons = "not_reviewed", []
-        if policy.needs_review(self.cfg, level, escalated):
-            verdict, reasons = self.review(run_id, task, wt, base, author)
+        if policy.needs_review(self.cfg, level, escalated) or edits:
+            verdict, reasons = self.review(run_id, task, wt, base, author, test_notes=notes if edits else ())
         status = {"approved": "passed", "not_reviewed": "passed", "rejected": "failed"}.get(verdict, "needs_human")
+        if declared and edits and status == "passed":
+            # The executor says the task supersedes an existing test: a specification decision, so a person
+            # confirms it (AQP tdd-loop: "If a test is wrong, say why and ask").
+            status = "needs_human"
+            reasons = reasons + ["existing tests changed on purpose; confirm:"] + notes
+        elif declared and not edits:
+            reasons = reasons + ["TEST-CHANGED was declared but no existing test code changed: ignored"]
         if status != "failed":
             self.git(wt, "add", "-A")
             self.git(wt, "commit", "-q", "--allow-empty", "-m", f"orq: {task.id}: {task.goal.splitlines()[0][:60]}",
                      "-m", f"Plan: {plan.title}\nAuthor model: {author}\nRisk: {level}\nReview: {verdict}" +
-                     (f"\nDepends on: {', '.join(task.depends_on)}" if task.depends_on else ""))
+                     (f"\nDepends on: {', '.join(task.depends_on)}" if task.depends_on else "") +
+                     ("\nTests changed on purpose:\n" + "\n".join(f"- {d}" for d in declared)
+                      if declared and edits else ""))
             branch = f"orq/{run_id}/{task.id}"
             self.git(repo, "fetch", "--quiet", "--no-tags", str(wt), f"{branch}:{branch}")
         self.state.set_task(run_id, task.id, status, author=author, risk=level, review=verdict, reasons=reasons,
-                            lines=lines)
+                            lines=lines, test_edits=edits[:20], declared=list(declared))
         self.cleanup(repo, wt, keep=status == "failed")
         return status
+
+    def review_branch(self, repo: Path, base: str, head: str, task: Task, author: str,
+                      run_checks: bool = True) -> dict:
+        """Review work done outside a run (by hand, or finished by hand after a failed task) with the same
+        reviewer, family rule and probe as a run, plus the gate and hidden tests if the task has them."""
+        base_sha, head_sha = (self.git(repo, "rev-parse", "--verify", f"{r}^{{commit}}") for r in (base, head))
+        review_id = "review-" + time.strftime("%Y%m%d-%H%M%S")
+        wt = Path(self.cfg["paths"]["state"]) / "reviews" / review_id
+        self.workspace(repo, wt, head_sha, f"orq-review/{task.id}")
+        try:
+            out: dict = {"review_id": review_id, "base": base_sha[:12], "head": head_sha[:12], "author": author}
+            if run_checks:
+                # Test edits made outside orq are a person's decision: they go to the reviewer (below) instead of
+                # failing the original-test check, which guards against executors.
+                ok, stage, msg = self.check(task, wt, base_sha, declared=("change made outside orq",))
+                out["checks"] = "passed" if ok else f"{stage} failed"
+                if not ok:
+                    out["check_output"] = msg[-2000:]
+            edits = self.test_edits(wt, base_sha)
+            verdict, reasons = self.review(review_id, task, wt, base_sha, author,
+                                           test_notes=[f"edited existing test code: {e}" for e in edits[:20]])
+            out.update(verdict=verdict, reasons=reasons, test_edits=edits[:20])
+            return out
+        finally:
+            self.cleanup(repo, wt)
 
     def cleanup(self, repo: Path, wt: Path, keep: bool = False) -> None:
         """Remove the task clone. A failed task keeps its clone for inspection (path in `orq status`)."""

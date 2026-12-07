@@ -57,6 +57,31 @@ plan.json ──▶ orq (máquina de estados, SQLite)
   - Se os testes escondidos não compilarem com o código, recebe as linhas de erro do compilador. Essas linhas
     dizem o que falta, como uma função ou um campo.
   - Com `acceptance_feedback = "full"` recebe a saída toda, e com `"none"` não recebe nada.
+- **O que o executor ouve quando o gate falha:** o fim da saída e quais dos testes que falham já existiam e
+  passavam no commit base. O orq corre o gate no commit base uma vez por tarefa, só na primeira falha do gate
+  que nomeia testes. Uma tarefa que passa na primeira volta não paga esse custo.
+  - Para um teste que passava no base, o executor tem de decidir primeiro a causa: a alteração dele partiu o
+    teste, ou a tarefa muda de propósito o que o teste fixa.
+  - Se o gate já falha no commit base, nenhum executor o resolve. A tarefa termina como `needs_human` (fase
+    `base_red`) depois de uma volta.
+  - Cada prompt lista as voltas anteriores e os testes que falharam. Quando as últimas voltas falharam da mesma
+    forma, o prompt di-lo: essa abordagem não funciona.
+- **O ficheiro de notas (`.orq-note.md`):** a forma de o executor dizer algo ao orq. O orq lê-o depois de cada
+  volta e apaga-o antes de qualquer verificação, por isso nunca chega aos testes escondidos, ao revisor nem a um
+  commit.
+  - `TEST-CHANGED: <teste> - <porquê>`: a tarefa substitui o que um teste existente espera, e o executor
+    atualizou o teste o mínimo possível. A alteração tem revisão na mesma, e a tarefa termina como
+    `needs_human`: uma pessoa confirma a mudança no teste. Sem esta linha, um teste protegido editado que falha
+    na versão original continua a ser adulteração.
+  - `BLOCKED: <o que contradiz o quê>`: a tarefa não se pode fazer tal como está escrita. Vindo do degrau da
+    nuvem, para a escada (`needs_human`, fase `blocked`). Vindo de um degrau local, só para se o advisor
+    concordar que um teste ou a tarefa têm de mudar; caso contrário, a escada continua. Com a verificação a
+    passar, o orq ignora-o.
+  - Porquê: a 07-12-2026, duas voltas (Claude Sonnet e kat-coder) perceberam que a tarefa substituía um teste
+    existente e disseram-no na mensagem final. O orq não lia essa mensagem e subiu a escada toda.
+- **Testes existentes editados têm sempre revisão.** Conta qualquer linha alterada ou removida em ficheiros de
+  teste protegidos e em testes Rust inline (`#[cfg(test)]`). O revisor é avisado de onde estão. Testes novos
+  acrescentados a um ficheiro existente não contam.
 - **Executores (escolha do utilizador, 2026-12-05):**
   - o `qwen4:35b-a3b` é o primário;
   - o `kat-coder:35b` é o backup;
@@ -124,6 +149,16 @@ O `doctor` verifica as ferramentas, os modelos configurados no Ollama, o sandbox
 3. **Vê o resultado.** Cada tarefa que passa é um commit no branch `orq/<run>/<tarefa>`. O orq nunca faz
    merge: és tu que decides. O branch de uma tarefa dependente tem também os commits das tarefas de que
    depende, por isso fazer merge dele traz esses commits também.
+4. **Rever trabalho acabado à mão** com o mesmo revisor, a mesma regra de família e a mesma sonda de um run,
+   mais o gate e os testes escondidos da tarefa:
+
+   ```bash
+   bin/orq review o-meu-branch --repo /caminho/do/repo --plan plan.json --task <id> --author claude
+   bin/orq review o-meu-branch --repo /caminho/do/repo --base main --goal "o que a alteração tem de fazer" --author human
+   ```
+
+   `--author` diz quem escreveu a alteração; o revisor nunca é da mesma família. Usa-o quando acabas tu uma
+   tarefa que falhou, para a tua correção ter também uma revisão independente.
 
 ### A partir do Claude Code, do Antigravity ou do telemóvel
 
