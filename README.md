@@ -60,6 +60,9 @@ plan.json ──▶ orq (state machine, SQLite)
   - `gemma4:26b-a4b` is the second backup.
 - **Evidence for the choice:**
   - F2: qwen4 and kat-coder both passed 4 of 4 real financas-at tasks in one round.
+  - F3/F4 (harness): with qwen4, Pi and OpenCode both passed 8 of 8 runs, and Pi was 3x faster (median 166 s against
+    489 s). Pi + qwen4 then passed 12 of 12 repeated runs. Machine, conditions, data and limits:
+    [docs/benchmarks/2026-12-harness](docs/benchmarks/2026-12-harness/README.md).
   - F1: qwen4 passed 2 of 2 and kat-coder 1 of 2.
   - Neither result proves a difference.
 - **Family:** kat-coder is from the same family as qwen4 (Qwen), so it tends to fail the same way. gemma4 (Google)

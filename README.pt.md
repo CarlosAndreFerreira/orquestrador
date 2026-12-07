@@ -63,6 +63,9 @@ plan.json ──▶ orq (máquina de estados, SQLite)
   - o `gemma4:26b-a4b` é o segundo backup.
 - **Base da escolha:**
   - F2: o qwen4 e o kat-coder passaram os dois as 4 tarefas reais do financas-at, numa volta.
+  - F3/F4 (harness): com o qwen4, o Pi e o OpenCode passaram os dois 8 de 8 corridas, e o Pi foi 3x mais rápido
+    (mediana de 166 s contra 489 s). O Pi com o qwen4 passou depois 12 de 12 corridas repetidas. Máquina, condições,
+    dados e limites: [docs/benchmarks/2026-12-harness](docs/benchmarks/2026-12-harness/README.md) (em inglês).
   - F1: o qwen4 passou 2 de 2 e o kat-coder 1 de 2.
   - Nenhum destes resultados prova uma diferença.
 - **Família:** o kat-coder é da mesma família do qwen4 (Qwen), por isso tende a falhar da mesma maneira. O gemma4
