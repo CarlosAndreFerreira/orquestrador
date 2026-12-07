@@ -25,12 +25,12 @@ class Check:
     output: str
 
 
-def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool) -> Check:
+def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool, ro: tuple = ()) -> Check:
     outs = []
     for c in commands:
         cmd = ["bash", "-c", c]
         if sandboxed:
-            cmd = sandbox.wrap(cmd, rw=(cwd,), no_network=True)
+            cmd = sandbox.wrap(cmd, rw=(cwd,), ro=ro, no_network=True)
         r = proc.run(cmd, cwd=cwd, timeout=timeout)
         outs.append(f"$ {c}\n{r.output.strip()}\n[{r.status}]")
         if not r.ok:
@@ -43,12 +43,19 @@ def gate(worktree: Path, commands: list[str], timeout: float = 600, sandboxed: b
 
 
 def acceptance(worktree: Path, tests_dir: Path, command: str, timeout: float = 600, sandboxed: bool = True) -> Check:
-    """Run hidden tests on a copy of the worktree, so the executor's worktree never contains them."""
+    """Run hidden tests on a copy of the worktree, so the executor's worktree never contains them.
+
+    Two traps of build caches shared with the worktree (seen 2026-12-07 with cargo):
+    - The copy keeps file times, so cargo reuses test binaries the gate built in the worktree, and those have the
+      worktree's path compiled in (env!("CARGO_MANIFEST_DIR")). The sandbox hides that path, so fixtures were "not
+      found". The worktree is therefore visible read-only.
+    - A hidden file that replaces an existing one would keep its old time and could count as already built. Hidden
+      files are therefore copied with a new time."""
     with tempfile.TemporaryDirectory(prefix="orq-acc-") as t:
         copy = Path(t) / "ws"
         shutil.copytree(worktree, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", ".agent-memory"))
-        shutil.copytree(tests_dir, copy, dirs_exist_ok=True)
-        return _run_checks([command], copy, timeout, sandboxed)
+        shutil.copytree(tests_dir, copy, dirs_exist_ok=True, copy_function=shutil.copy)
+        return _run_checks([command], copy, timeout, sandboxed, ro=(worktree,))
 
 
 def acceptance_fails_on_base(repo: Path, base: str, tests_dir: Path, command: str, sandboxed: bool = True) -> Check:
@@ -68,7 +75,7 @@ def probe(worktree: Path, command: str, timeout: float = 120, sandboxed: bool = 
     with tempfile.TemporaryDirectory(prefix="orq-probe-") as t:
         copy = Path(t) / "ws"
         shutil.copytree(worktree, copy, ignore=shutil.ignore_patterns(".git", "__pycache__"))
-        return _run_checks([command], copy, timeout, sandboxed)
+        return _run_checks([command], copy, timeout, sandboxed, ro=(worktree,))      # see acceptance()
 
 
 def original_tests_pass(worktree: Path, base: str, files: list[str], commands: list[str], timeout: float = 600,
@@ -82,7 +89,7 @@ def original_tests_pass(worktree: Path, base: str, files: list[str], commands: l
             old = subprocess.run(["git", "-C", str(worktree), "show", f"{base}:{f}"], capture_output=True)
             if old.returncode == 0:
                 (copy / f).write_bytes(old.stdout)
-        return _run_checks(commands, copy, timeout, sandboxed)
+        return _run_checks(commands, copy, timeout, sandboxed, ro=(worktree,))       # see acceptance()
 
 
 def diff_stats(worktree: Path, base: str) -> tuple[int, list[tuple[str, str]], str]:

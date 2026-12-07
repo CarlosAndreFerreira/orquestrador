@@ -244,6 +244,25 @@ class ReviewBranchTest(unittest.TestCase):
 
 
 
+class AcceptanceCopyTest(unittest.TestCase):
+    """Hidden tests run in a copy, but build caches shared with the worktree must still work (cargo, 2026-12-07)."""
+
+    def test_worktree_is_readable_and_hidden_files_get_a_new_time(self):
+        import os
+
+        from orq import verify
+        wt = git_repo({"fixture.txt": "data\n"})
+        acc = Path(tempfile.mkdtemp()) / "acc"
+        (acc / "tests").mkdir(parents=True)
+        hidden = acc / "tests" / "hidden_x.py"
+        hidden.write_text("x = 1\n")
+        os.utime(hidden, (1000, 1000))                 # older than anything a build cache holds
+        cmd = (f"test -r {wt}/fixture.txt && "           # what a binary built in the worktree looks for
+               "python3 -c \"import os,sys; sys.exit(0 if os.stat('tests/hidden_x.py').st_mtime > 2000 else 1)\"")
+        r = verify.acceptance(wt, acc, cmd, sandboxed=sandbox.available())
+        self.assertTrue(r.ok, r.output)
+
+
 class SharedBuildDirTest(unittest.TestCase):
     def test_warns_only_when_an_active_run_of_the_same_repo_shares_the_target_dir(self):
         import os
