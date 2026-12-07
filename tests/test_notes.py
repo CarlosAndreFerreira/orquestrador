@@ -218,6 +218,26 @@ class BlockedTest(unittest.TestCase):
         self.assertEqual(h.advisor_prompts, [])
 
 
+    def test_blocked_and_red_baseline_keep_their_branch_in_the_repo(self):
+        def branch_files(h):
+            refs = subprocess.run(["git", "-C", str(h.repo), "for-each-ref", "--format=%(refname:short)",
+                                   "refs/heads/orq/"], capture_output=True, text=True).stdout.split()
+            self.assertEqual(len(refs), 1, refs)
+            self.assertTrue(refs[0].endswith("/t1"))
+            return subprocess.run(["git", "-C", str(h.repo), "show", f"{refs[0]}:m.py"], capture_output=True,
+                                  text=True).stdout
+
+        h = Harness()
+        h.cause = "test"
+        status, _t = h.run(lambda wt, n: write(wt, {"m.py": FIXED, NOTE_FILE: "BLOCKED: test pins 1\n"}))
+        self.assertEqual(status, "needs_human")
+        self.assertEqual(branch_files(h), FIXED, "the report names the branch: it must hold the work")
+
+        h2 = Harness(existing_test=PINNED.replace("assertEqual(f(), 1)", "assertEqual(f(), 7)"))
+        status2, t2 = h2.run(lambda wt, n: write(wt, {"m.py": FIXED}))
+        self.assertEqual((status2, t2["detail"]["stage"]), ("needs_human", "base_red"))
+        self.assertEqual(branch_files(h2), FIXED)
+
 class GateDiagnosisTest(unittest.TestCase):
     def test_failing_existing_test_is_named_as_passing_on_base(self):
         h = Harness()
@@ -250,6 +270,23 @@ class InlineRustTestEditTest(unittest.TestCase):
         _l, pairs, _p = verify.diff_stats(repo, base)
         self.assertEqual(verify.edited_inline_tests(repo, base, pairs), ["src/lib.rs:6"])
 
+
+    def test_cfg_test_outside_the_test_module_does_not_count(self):
+        """2026-12-07: a `#[cfg(test)]` on a function near the top made every later production line count."""
+        from orq import verify
+        src = ("#[cfg(test)]\nfn only_in_tests() {}\n\nfn a() -> i32 { 1 }\n\n"
+               "#[cfg(test)]\n#[allow(clippy::unwrap_used)]\nmod tests {\n"
+               "    #[test]\n    fn t() { assert_eq!(1, 1); }\n}\n")
+        repo = git_repo({"src/lib.rs": src})
+        base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True,
+                              text=True).stdout.strip()
+        lib = repo / "src/lib.rs"
+        lib.write_text(src.replace("{ 1 }", "{ 2 }"))                                  # production code only
+        _l, pairs, _p = verify.diff_stats(repo, base)
+        self.assertEqual(verify.edited_inline_tests(repo, base, pairs), [])
+        lib.write_text(src.replace("assert_eq!(1, 1)", "assert!(true)"))              # inside the module
+        _l, pairs, _p = verify.diff_stats(repo, base)
+        self.assertEqual(verify.edited_inline_tests(repo, base, pairs), ["src/lib.rs:10"])
 
 class ReviewBranchTest(unittest.TestCase):
     def test_review_of_a_hand_made_branch_keeps_the_family_rule(self):

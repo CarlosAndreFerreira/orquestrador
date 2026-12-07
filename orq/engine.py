@@ -579,6 +579,7 @@ class Engine:
                 if stage == "gate":
                     msg, base_red = self.explain_gate(task, wt, base, out, memo)
                     if base_red:    # red baseline: no executor can fix this (tdd-loop: stop and report)
+                        self.keep_branch(run_id, plan, task, wt, repo, author, "base_red", msg)
                         st.set_task(run_id, task.id, "needs_human", author=author, stage="base_red",
                                     reason=msg[:1500])
                         self.cleanup(repo, wt, keep=True)
@@ -591,8 +592,10 @@ class Engine:
                                  (f": {', '.join(names[:5])}" if names else ""), (stage, names)))
                 if note and note.blocked and self.confirm_blocked(run_id, task, wt, step, advisor_step, base,
                                                                   msg, note.blocked, attempts):
+                    reason = "; ".join(note.blocked)
+                    self.keep_branch(run_id, plan, task, wt, repo, author, "blocked", reason)
                     st.set_task(run_id, task.id, "needs_human", author=author, stage="blocked",
-                                reason="; ".join(note.blocked)[:1500], last=msg[-1500:])
+                                reason=reason[:1500], last=msg[-1500:])
                     self.cleanup(repo, wt, keep=True)
                     return "needs_human"
                 last_handoff = round_status
@@ -611,6 +614,16 @@ class Engine:
             return False
         adv = self.advise(run_id, task, wt, advisor_step, base, last, blocked=blocked, attempts=attempts)
         return bool(adv) and adv.get("cause") in ("test", "spec")
+
+    def keep_branch(self, run_id, plan, task, wt, repo, author, stage, reason) -> None:
+        """Commit the work of a task that stopped for a person (blocked, base_red) and fetch its branch into the
+        repo, like a finished task: the report names that branch, and the person decides from it."""
+        self.git(wt, "add", "-A")
+        self.git(wt, "commit", "-q", "--allow-empty", "-m",
+                 f"orq: {task.id}: stopped ({stage}), needs a person",
+                 "-m", f"Plan: {plan.title}\nAuthor model: {author}\nStage: {stage}\n\n{reason[:1500]}")
+        branch = f"orq/{run_id}/{task.id}"
+        self.git(repo, "fetch", "--quiet", "--no-tags", str(wt), f"{branch}:{branch}")
 
     def finish(self, run_id, plan, task, wt, repo, base, author, escalated, declared=()) -> str:
         lines, pairs, _ = verify.diff_stats(wt, base)

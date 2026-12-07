@@ -124,7 +124,11 @@ def ignored_files(worktree: Path, entries: list[str]) -> list[str]:
     return [f for f in r.stdout.split("\0") if f]
 
 
-_CFG_TEST_RE = re.compile(r"^\s*#\[cfg\(test\)\]", re.M)
+# The inline test module: `#[cfg(test)]`, maybe more attributes, then `mod name`. A `#[cfg(test)]` on a field,
+# function or `use` is not the module: counting from there marked production code as test code (2026-12-07,
+# at-app lib.rs, first `#[cfg(test)]` at line 242 of ~2700).
+_CFG_TEST_RE = re.compile(r"^[ \t]*#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+",
+                          re.M)
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+", re.M)
 
 
@@ -143,7 +147,7 @@ def changed_old_lines(worktree: Path, base: str, path: str, from_line: int = 1) 
 
 def edited_inline_tests(worktree: Path, base: str, name_status: list[tuple[str, str]]) -> list[str]:
     """"path:line" of existing lines changed or removed inside Rust inline test code (after the first
-    `#[cfg(test)]` of the base version). Lines only added are new tests and do not count. A heuristic: code after
+    `#[cfg(test)] mod` of the base version). Lines only added are new tests and do not count. A heuristic: code after
     a test module also counts, which errs toward review, never toward silence. Run after diff_stats (it stages)."""
     found: list[str] = []
     for st, path in name_status:

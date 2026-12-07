@@ -71,10 +71,13 @@ plan.json ──▶ orq (state machine, SQLite)
   - `BLOCKED: <what contradicts what>`: the task cannot be done as written. From the cloud rung this stops the
     ladder (`needs_human`, stage `blocked`). From a local rung it stops only if the advisor agrees that a test
     or the task must change; otherwise the ladder continues. With a passing check, orq ignores it.
+  - On both stops (`blocked`, `base_red`), orq commits the work and fetches the branch into the repo, like a
+    finished task, so the branch the report names exists.
   - Why: on 2026-12-07 two rounds (Claude Sonnet and kat-coder) found that a task superseded an existing test
     and said so in their final message. orq did not read that message and climbed the whole ladder.
 - **Edited existing tests always get a review.** This covers changed or removed lines in protected test files
-  and in Rust inline tests (`#[cfg(test)]`). The reviewer is told where the edits are. New tests added to an
+  and in Rust inline test modules (from the first `#[cfg(test)] mod`; a `#[cfg(test)]` on a function or
+  field does not start the test code). The reviewer is told where the edits are. New tests added to an
   existing file do not count.
 - **Who confirms a test change:** the reviewer (another family, not the executor) classifies the edits to
   existing tests:

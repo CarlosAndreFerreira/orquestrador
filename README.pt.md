@@ -76,10 +76,13 @@ plan.json ──▶ orq (máquina de estados, SQLite)
     nuvem, para a escada (`needs_human`, fase `blocked`). Vindo de um degrau local, só para se o advisor
     concordar que um teste ou a tarefa têm de mudar; caso contrário, a escada continua. Com a verificação a
     passar, o orq ignora-o.
+  - Nas duas paragens (`blocked`, `base_red`), o orq faz commit do trabalho e traz o branch para o
+    repositório, como numa tarefa terminada, para que o branch que o relatório indica exista.
   - Porquê: a 07-12-2026, duas voltas (Claude Sonnet e kat-coder) perceberam que a tarefa substituía um teste
     existente e disseram-no na mensagem final. O orq não lia essa mensagem e subiu a escada toda.
 - **Testes existentes editados têm sempre revisão.** Conta qualquer linha alterada ou removida em ficheiros de
-  teste protegidos e em testes Rust inline (`#[cfg(test)]`). O revisor é avisado de onde estão. Testes novos
+  teste protegidos e em módulos de testes Rust inline (a partir do primeiro `#[cfg(test)] mod`; um
+  `#[cfg(test)]` numa função ou num campo não marca o início do código de teste). O revisor é avisado de onde estão. Testes novos
   acrescentados a um ficheiro existente não contam.
 - **Quem confirma uma mudança num teste:** o revisor (de outra família, não o executor) classifica as edições a
   testes existentes:
