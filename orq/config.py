@@ -82,6 +82,12 @@ DEFAULTS: dict = {
     # OpenRouter is paid per token, so it gets the tightest daily limit.
     "budget": {"claude_calls_per_day": 20, "agy_calls_per_day": 30, "openrouter_calls_per_day": 10},
     "memory": {"reserve_gib": 16, "max_parallel": 2, "release_after_run": True, "wait_s": 1800},
+    # tasks: independent tasks of a plan run at the same time (1 = one after another). At most
+    # memory.max_parallel, and only with the sandbox on. Each running task gets its own "lane" for its whole life:
+    # every variable in lane_env (a build directory) gets "-lane<k>" appended for lanes after the first, so two
+    # tasks never share a build directory (cargo can then test stale builds). New lane directories start as a
+    # reflink copy of the first one where the file system allows it, else empty (a cold build).
+    "parallel": {"tasks": 1, "lane_env": ["CARGO_TARGET_DIR"]},
     # stall_s: stream-json executors (pi, claude, agy): stop when the CLI sends no event for this long.
     # first_edit_s: stop a round if no file changes within N s (0 = disabled).
     "supervisor": {"loop_repeat": 3, "idle_s": 240, "first_edit_s": 420, "stall_s": 600},
@@ -142,6 +148,10 @@ def validate(cfg: dict) -> None:
         raise ValueError("review.when must be always, high_risk or never")
     if cfg["memory"]["max_parallel"] < 1:
         raise ValueError("memory.max_parallel must be 1 or more")
+    if cfg["parallel"]["tasks"] < 1:
+        raise ValueError("parallel.tasks must be 1 or more")
+    if cfg["parallel"]["tasks"] > 1 and not cfg["sandbox"]["enabled"]:
+        raise ValueError("parallel.tasks > 1 needs the sandbox: build lanes are set through it")
 
 
 def load(path: str | None = None) -> dict:

@@ -4,17 +4,22 @@ Task states: pending -> running -> passed | needs_human | failed | invalid_accep
 pending -> blocked (a task it depends on did not pass, or their results could not be merged).
 Nothing is merged into the user's branches: each passed task is a commit on branch orq/<run>/<task>. A task with
 `depends_on` starts from its dependencies' results, so its branch also holds their commits (stacked branches).
+With `parallel.tasks` > 1, tasks whose dependencies have passed run at the same time, each in its own clone and
+build lane (see config.py); plan order decides which ready task starts first.
 """
 from __future__ import annotations
 
+import queue
 import re
 import shutil
 import subprocess
+import threading
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from orq import cloud, pi, policy, verify
+from orq import cloud, pi, policy, sandbox, verify
 from orq.opencode import LoopDetector, OcServer, run_round
 from orq.plan import Plan, Task
 from orq.resources import MemoryManager
@@ -147,6 +152,11 @@ def failure_summary(stage: str, output: str, feedback: str) -> str:
         return f"{stage} failed:\n{output[-3000:]}"
     if feedback == "none":
         return "Hidden acceptance tests failed. Re-read the criteria, especially edge cases."
+    said = acceptance_messages(output)
+    if said:
+        # The plan author chose to tell the executor this (a script check: which mutation survived, which file is
+        # missing). It is part of the specification, like a compile error naming a missing function.
+        return "Hidden acceptance tests failed:\n" + "\n".join(said) + "\nRe-read the criteria."
     names = failing_test_names(output)
     if names:
         return "Hidden acceptance tests failed: " + ", ".join(names[:10]) + \
@@ -166,6 +176,19 @@ _TEST_NAME_RES = (re.compile(r"^(?:FAIL|ERROR): (.+?)\s*$", re.M),
                   re.compile(r"^FAILED (\S+)", re.M),
                   re.compile(r"^test (\S+) \.\.\. FAILED\s*$", re.M))
 _COMPILE_ERROR_RE = re.compile(r"^error(?:\[E\d+\])?: .+$", re.M)
+
+
+ACCEPTANCE_PREFIX = "ACCEPTANCE:"
+
+
+def acceptance_messages(output: str, limit: int = 5, width: int = 300) -> list[str]:
+    """Lines a hidden acceptance script prints for the executor, marked `ACCEPTANCE: <message>`. Opt-in: other
+    output stays hidden, so expected values cannot leak by accident. A script line starting with `FAIL:` already
+    reaches the executor, but only by matching the unittest name pattern, mixed with real test names; this
+    prefix is the deliberate channel, and when present it is all the executor sees."""
+    lines = [ln.strip()[len(ACCEPTANCE_PREFIX):].strip() for ln in output.splitlines()
+             if ln.strip().startswith(ACCEPTANCE_PREFIX)]
+    return [ln[:width] for ln in dict.fromkeys(ln for ln in lines if ln)][:limit]
 
 
 def failing_test_names(output: str) -> list[str]:
@@ -199,6 +222,8 @@ class Engine:
                                         max_parallel=cfg["memory"]["max_parallel"])
         self.sandboxed = bool(cfg["sandbox"]["enabled"])
         self.down: dict[str, str] = {}     # agents that reported quota/rate-limit/login errors in this run
+        self._repo_lock = threading.Lock()  # parallel tasks fetch their branches into the same repo
+        self._servers: set[str] = set()
         from orq import sandbox
         sandbox.configure(cfg["sandbox"])
 
@@ -321,8 +346,8 @@ class Engine:
     def local_round(self, run_id: str, task: Task, wt: Path, model: str, prompt: str, n: int) -> tuple[str, bool]:
         cfg = self.cfg
         harness = cfg["executor"].get("harness", "pi")
-        with self.mem.slot() as slot:
-            self.mem.ensure(model, wait_s=cfg["memory"]["wait_s"])
+        with self.mem.slot(model) as slot:
+            self.mem.ensure(model, wait_s=cfg["memory"]["wait_s"], slot=slot)
             root = Path(cfg["paths"]["state"]) / "runs" / run_id / "servers" / f"{task.id}-{n}"
             det = LoopDetector(
                 cfg["supervisor"]["loop_repeat"],
@@ -354,7 +379,9 @@ class Engine:
                     context_limit=cfg["executor"].get("context_limit", 131072),
                 )
                 srv.start()
-                self.state.update_run(run_id, servers=[str(root)])
+                with self._repo_lock:
+                    self._servers.add(str(root))
+                    self.state.update_run(run_id, servers=sorted(self._servers))
                 try:
                     r = run_round(srv, model, wt, prompt, f"{run_id}-{task.id}-{n}",
                                   cfg["executor"]["round_timeout"], det)
@@ -615,6 +642,10 @@ class Engine:
         adv = self.advise(run_id, task, wt, advisor_step, base, last, blocked=blocked, attempts=attempts)
         return bool(adv) and adv.get("cause") in ("test", "spec")
 
+    def fetch_branch(self, repo: Path, wt: Path, branch: str) -> None:
+        with self._repo_lock:
+            self.git(repo, "fetch", "--quiet", "--no-tags", str(wt), f"{branch}:{branch}")
+
     def keep_branch(self, run_id, plan, task, wt, repo, author, stage, reason) -> None:
         """Commit the work of a task that stopped for a person (blocked, base_red) and fetch its branch into the
         repo, like a finished task: the report names that branch, and the person decides from it."""
@@ -623,7 +654,7 @@ class Engine:
                  f"orq: {task.id}: stopped ({stage}), needs a person",
                  "-m", f"Plan: {plan.title}\nAuthor model: {author}\nStage: {stage}\n\n{reason[:1500]}")
         branch = f"orq/{run_id}/{task.id}"
-        self.git(repo, "fetch", "--quiet", "--no-tags", str(wt), f"{branch}:{branch}")
+        self.fetch_branch(repo, wt, branch)
 
     def finish(self, run_id, plan, task, wt, repo, base, author, escalated, declared=()) -> str:
         lines, pairs, _ = verify.diff_stats(wt, base)
@@ -651,7 +682,7 @@ class Engine:
                      ("\nTests changed on purpose:\n" + "\n".join(f"- {d}" for d in declared)
                       if declared and edits else ""))
             branch = f"orq/{run_id}/{task.id}"
-            self.git(repo, "fetch", "--quiet", "--no-tags", str(wt), f"{branch}:{branch}")
+            self.fetch_branch(repo, wt, branch)
         self.state.set_task(run_id, task.id, status, author=author, risk=level, review=verdict, reasons=reasons,
                             lines=lines, test_edits=edits[:20], declared=list(declared), test_changes=tc)
         self.cleanup(repo, wt, keep=status == "failed")
@@ -688,24 +719,77 @@ class Engine:
             shutil.rmtree(wt, ignore_errors=True)
 
     # ---------------------------------------------------------------- whole plan
+    def lanes(self, n: int) -> list[dict[str, str]]:
+        """Build-lane variables for `n` parallel tasks. Lane 0 is the configured value; lane k > 0 appends
+        "-lane<k>", starting as a reflink copy of lane 0 (copy-on-write: instant on btrfs/XFS) or else empty."""
+        base_env = sandbox.EXTRA["env"]
+        out: list[dict[str, str]] = [{}]
+        for k in range(1, n):
+            env = {}
+            for var in self.cfg["parallel"]["lane_env"]:
+                if var not in base_env:
+                    continue
+                src = Path(base_env[var])
+                dst = Path(f"{src}-lane{k}")
+                if not dst.exists():
+                    ok = src.is_dir() and subprocess.run(["cp", "-a", "--reflink=always", str(src), str(dst)],
+                                                         capture_output=True).returncode == 0
+                    if not ok:
+                        shutil.rmtree(dst, ignore_errors=True)
+                        dst.mkdir(parents=True, exist_ok=True)
+                env[var] = str(dst)
+            out.append(env)
+        return out
+
     def run(self, run_id: str, plan: Plan, repo: Path) -> dict:
         base = self.git(repo, "rev-parse", plan.base)
         self.state.update_run(run_id, status="running")
         for t in plan.tasks:
             self.state.set_task(run_id, t.id, "pending")
-        results = {}
+        n = max(1, min(self.cfg["parallel"]["tasks"], self.cfg["memory"]["max_parallel"], len(plan.tasks)))
+        results: dict = {}
+        status = "done"
         try:
-            for t in plan.tasks:
-                # A task that builds on another is run only on a passed result: needs_human, failed or blocked
-                # dependencies would make it fail for a reason it cannot fix, at the cost of a whole ladder.
-                unmet = [f"{d} ({results.get(d)})" for d in t.depends_on if results.get(d) != "passed"]
-                if unmet:
-                    self.state.set_task(run_id, t.id, "blocked", depends_on=t.depends_on,
-                                        reason="depends on " + ", ".join(unmet))
-                    results[t.id] = "blocked"
-                    continue
-                results[t.id] = self.run_task(run_id, plan, t, repo, base)
-            status = "done"
+            lanes = queue.Queue()
+            for env in self.lanes(n):
+                lanes.put(env)
+
+            def one(t: Task) -> str:
+                env = lanes.get()
+                try:
+                    with sandbox.lane(env, rw=tuple(env.values())):
+                        return self.run_task(run_id, plan, t, repo, base)
+                finally:
+                    lanes.put(env)
+
+            pending, running = list(plan.tasks), {}
+            with ThreadPoolExecutor(max_workers=n) as pool:
+                while pending or running:
+                    for t in list(pending):
+                        # A task that builds on another is run only on a passed result: needs_human, failed or
+                        # blocked dependencies would make it fail for a reason it cannot fix, at the cost of a
+                        # whole ladder.
+                        unmet = [f"{d} ({results[d]})" for d in t.depends_on if d in results
+                                 and results[d] != "passed"]
+                        if unmet:
+                            self.state.set_task(run_id, t.id, "blocked", depends_on=t.depends_on,
+                                                reason="depends on " + ", ".join(unmet))
+                            results[t.id] = "blocked"
+                            pending.remove(t)
+                        elif (status == "done" and len(running) < n
+                              and all(results.get(d) == "passed" for d in t.depends_on)):
+                            running[pool.submit(one, t)] = t
+                            pending.remove(t)
+                    if not running:
+                        break               # after a crash: the tasks not started stay pending
+                    done, _ = wait(running, return_when=FIRST_COMPLETED)
+                    for f in done:
+                        t = running.pop(f)
+                        try:
+                            results[t.id] = f.result()
+                        except Exception as e:      # stop starting tasks; let the running ones finish
+                            status, results["error"] = "crashed", f"{t.id}: {e!r}"[:500]
+                            results[t.id] = "crashed"
         except Exception as e:
             status, results["error"] = "crashed", repr(e)[:500]
         finally:
@@ -715,11 +799,11 @@ class Engine:
         self.state.update_run(run_id, status=status, ended=time.time(), report=report)
         return results
 
-
 def render_report(state: State, run_id: str, plan: Plan, base: str) -> str:
     lines = [f"# orq run {run_id}: {plan.title}", "", f"Base: `{base[:12]}`", "",
              "| Task | Status | Author | Risk | Review | Starts from | Branch |", "|---|---|---|---|---|---|---|"]
-    for t in state.tasks(run_id):
+    order = {t.id: i for i, t in enumerate(plan.tasks)}       # plan order, not the order of the last update
+    for t in sorted(state.tasks(run_id), key=lambda t: order.get(t["task_id"], len(order))):
         d = t["detail"]
         start = ", ".join(d["depends_on"]) if d.get("depends_on") else "base"
         lines.append(f"| {t['task_id']} | {t['status']} | {t['author'] or ''} | {d.get('risk', '')} | "

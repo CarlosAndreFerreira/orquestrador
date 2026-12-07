@@ -51,12 +51,25 @@ plan.json ──▶ orq (máquina de estados, SQLite)
   - Sem `depends_on`, todas as tarefas partem do commit base. Uma tarefa que precisa do código de outra falharia
     então por uma razão que não consegue resolver, depois de subir a escada toda. Isto aconteceu a 2026-12-05,
     na corrida `20261205-215520-77a3`.
+- **Tarefas em paralelo:** com `[parallel] tasks = 2`, as tarefas cujas dependências já passaram correm ao mesmo
+  tempo. Por omissão é 1 (uma de cada vez).
+  - No máximo `memory.max_parallel` tarefas, e só com a sandbox ligada.
+  - Cada tarefa em curso tem a sua própria pasta de build durante toda a vida, verificações incluídas. A cada
+    variável de `parallel.lane_env` (por omissão `CARGO_TARGET_DIR`) junta-se `-lane<k>` depois da primeira,
+    para duas tarefas nunca partilharem uma pasta de build. Uma pasta nova começa como cópia reflink da primeira
+    quando o sistema de ficheiros o permite (instantâneo em btrfs); senão, começa vazia (build a frio).
+  - Um modelo que outra tarefa em curso está a usar nunca é descarregado para dar lugar a outro.
+  - Uma tarefa que rebenta impede que comecem tarefas novas; as que já correm terminam. O relatório lista as
+    tarefas pela ordem do plano.
 - **O que o executor recebe quando os testes escondidos falham:** só os nomes dos testes que falharam, nunca
   as asserções nem os valores esperados.
   - Lê a saída do unittest, do pytest e do `cargo test`.
   - Se os testes escondidos não compilarem com o código, recebe as linhas de erro do compilador. Essas linhas
     dizem o que falta, como uma função ou um campo.
   - Com `acceptance_feedback = "full"` recebe a saída toda, e com `"none"` não recebe nada.
+  - Um script de testes escondidos pode falar de propósito com o executor: as linhas que começam por
+    `ACCEPTANCE:` são mostradas tal como estão, e nesse caso nada mais é mostrado. Usa-as para o que o executor
+    pode saber (que mutação sobreviveu, que ficheiro falta), nunca para valores esperados.
 - **O que o executor ouve quando o gate falha:** o fim da saída e quais dos testes que falham já existiam e
   passavam no commit base. O orq corre o gate no commit base uma vez por tarefa, só na primeira falha do gate
   que nomeia testes. Uma tarefa que passa na primeira volta não paga esse custo.

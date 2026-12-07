@@ -48,12 +48,24 @@ plan.json ──▶ orq (state machine, SQLite)
   - Without `depends_on`, every task starts from the plan base. A task that needs another task's code would then
     fail for a reason it cannot fix, after the whole ladder. This happened on 2026-12-05 in run
     `20261205-215520-77a3`.
+- **Tasks in parallel:** with `[parallel] tasks = 2`, tasks whose dependencies have passed run at the same time.
+  The default is 1 (one after another).
+  - At most `memory.max_parallel` tasks, and only with the sandbox on.
+  - Each running task gets its own build lane for its whole life, checks included. Every variable in
+    `parallel.lane_env` (default `CARGO_TARGET_DIR`) gets `-lane<k>` appended after the first lane, so two tasks
+    never share a build directory. A new lane starts as a reflink copy of the first where the file system
+    allows it (instant on btrfs), else empty (a cold build).
+  - A model that another running task uses is never unloaded to make room.
+  - A crashed task stops new tasks from starting; the running ones finish. The report lists tasks in plan order.
 - **What the executor hears when hidden tests fail:** only the names of the failing tests, never the
   assertions or expected values.
   - It reads unittest, pytest and `cargo test` output.
   - If the hidden tests do not compile against the code, it gets the compiler's error lines instead. They name
     what is missing, such as a function or a field.
   - With `acceptance_feedback = "full"` it gets the whole output, and with `"none"` nothing.
+  - A hidden-test script can speak to the executor on purpose: lines that start with `ACCEPTANCE:` are shown as
+    they are, and then nothing else is. Use them for what the executor may know (which mutation survived, which
+    file is missing), never for expected values.
 - **What the executor hears when the gate fails:** the output tail, plus which failing tests already existed
   and passed on the base commit. orq runs the gate on the base commit once per task, only at the first gate
   failure that names tests, so a task that passes in round 1 does not pay for it.

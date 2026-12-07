@@ -421,9 +421,13 @@ class EngineTest(unittest.TestCase):
 class DependsOnTest(unittest.TestCase):
     """Tasks that build on earlier tasks of the same plan start from their results, not from the plan base."""
 
-    def run_plan(self, tasks, behaviour):
+    def run_plan(self, tasks, behaviour, parallel=1):
         tmp = Path(tempfile.mkdtemp(prefix="orq-d-"))
         repo, _pf, cfg = setup(tmp)
+        cfg["parallel"]["tasks"] = parallel
+        self.target = tmp / "target"
+        self.target.mkdir()
+        cfg["sandbox"]["env"] = {"CARGO_TARGET_DIR": str(self.target)}
         # Like any real Python repo: without this, the gate's bytecode is committed in every branch and two
         # dependency branches conflict on __pycache__/m.*.pyc (seen in CI, where PYTHONDONTWRITEBYTECODE is unset).
         (repo / ".gitignore").write_text("__pycache__/\n")
@@ -463,6 +467,8 @@ class DependsOnTest(unittest.TestCase):
             res = eng.run("r1", plan_mod.load(pf, repo), repo)
         finally:
             cloud.ask_json, cloud.execute = orig
+            cfg["sandbox"]["env"] = {}
+            sandbox.configure(cfg["sandbox"])
         return res, rounds, st, repo
 
     @staticmethod
@@ -527,9 +533,9 @@ class LocalHarnessDispatchTest(unittest.TestCase):
 
         class SlotMem:
             @contextlib.contextmanager
-            def slot(self):
+            def slot(self, model=None):
                 yield 0
-            def ensure(self, _model, wait_s=0):
+            def ensure(self, _model, wait_s=0, slot=None):
                 pass
             def learn(self, _model):
                 pass
@@ -585,3 +591,53 @@ class LocalHarnessDispatchTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParallelTasksTest(DependsOnTest):
+    """parallel.tasks = 2: independent tasks overlap, each with its own build lane; dependencies still wait."""
+
+    def test_independent_tasks_run_at_the_same_time_in_their_own_lanes(self):
+        import threading
+        meet = threading.Barrier(2, timeout=20)     # breaks (and the task fails) if t1 and t3 do not overlap
+        lanes = {}
+
+        def behaviour(task_id, wt):
+            lanes[task_id] = (getattr(sandbox._LANE, "v", None) or ({}, ()))[0].get("CARGO_TARGET_DIR",
+                                                                                     str(self.target))
+            if task_id in ("t1", "t3"):
+                meet.wait()
+            self.write(task_id, wt)
+
+        tasks = [("t1", "m", None), ("t3", "h", None), ("t2", "g", ["t1"])]
+        res, rounds, st, repo = self.run_plan(tasks, behaviour, parallel=2)
+        self.assertEqual(res, {"t1": "passed", "t3": "passed", "t2": "passed"})
+        self.assertLess(rounds.index("t1"), rounds.index("t2"))
+        self.assertNotEqual(lanes["t1"], lanes["t3"], "two running tasks must not share a build directory")
+        self.assertEqual({lanes["t1"], lanes["t3"]}, {str(self.target), f"{self.target}-lane1"})
+        self.assertTrue(Path(f"{self.target}-lane1").is_dir())
+        r = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", "orq/r1/t1", "orq/r1/t2"])
+        self.assertEqual(r.returncode, 0)
+        report = st.run("r1")["report"]
+        self.assertLess(report.index("| t1 |"), report.index("| t3 |"))      # plan order
+        self.assertLess(report.index("| t3 |"), report.index("| t2 |"))
+
+    def test_dependent_task_is_still_blocked_when_a_dependency_fails(self):
+        def behaviour(task_id, wt):
+            if task_id != "t1":
+                self.write(task_id, wt)
+        res, rounds, _st, _repo = self.run_plan([("t1", "m", None), ("t2", "g", ["t1"]), ("t3", "h", None)],
+                                                behaviour, parallel=2)
+        self.assertEqual(res, {"t1": "failed", "t2": "blocked", "t3": "passed"})
+        self.assertNotIn("t2", rounds)
+
+    def test_a_crashed_task_stops_new_tasks_and_the_run_reports_it(self):
+        def behaviour(task_id, wt):
+            if task_id == "t1":
+                raise RuntimeError("boom")
+            self.write(task_id, wt)
+        res, _rounds, st, _repo = self.run_plan([("t1", "m", None), ("t3", "h", None), ("t2", "g", ["t1"])],
+                                                behaviour, parallel=2)
+        self.assertEqual(res["t1"], "crashed")
+        self.assertIn("boom", res["error"])
+        self.assertEqual(st.run("r1")["status"], "crashed")
+        self.assertEqual(res["t2"], "blocked")             # its dependency crashed: no rounds for it

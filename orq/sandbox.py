@@ -6,11 +6,26 @@ files (other projects, ~/.ssh, hidden acceptance tests), not a network firewall.
 from __future__ import annotations
 
 import shutil
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 # Set once from the config by the engine/CLI: toolchains the agents and checks need (e.g. ~/.cargo, ~/.rustup
 # read-only, a shared build cache read-write) and environment variables (e.g. CARGO_NET_OFFLINE=true).
 EXTRA = {"ro": (), "rw": (), "env": {}}
+# Per thread: the build lane of the task this thread runs (parallel tasks), on top of EXTRA.
+_LANE = threading.local()
+
+
+@contextmanager
+def lane(env: dict[str, str], rw: tuple = ()):
+    """Inside this block, sandboxed commands of this thread get these variables (replacing EXTRA's) and binds."""
+    old = getattr(_LANE, "v", None)
+    _LANE.v = (dict(env), tuple(rw))
+    try:
+        yield
+    finally:
+        _LANE.v = old
 
 
 def configure(cfg_sandbox: dict) -> None:
@@ -36,13 +51,14 @@ def wrap(cmd: list[str], rw: tuple = (), ro: tuple = (), no_network: bool = Fals
         p = Path(p).expanduser()
         if p.exists():
             args += ["--ro-bind", str(p), str(p)]
-    for p in (*rw, *EXTRA["rw"]):
+    lane_env, lane_rw = getattr(_LANE, "v", None) or ({}, ())
+    for p in (*rw, *EXTRA["rw"], *lane_rw):
         p = Path(p).expanduser()
         if not p.exists():
             if p.suffix:          # a file such as ~/.claude.json: bind only if it exists
                 continue
             p.mkdir(parents=True, exist_ok=True)
         args += ["--bind", str(p), str(p)]
-    for k, v in EXTRA["env"].items():
+    for k, v in (EXTRA["env"] | lane_env).items():
         args += ["--setenv", k, v]
     return args + ["--setenv", "HOME", str(home), "--"] + list(cmd)

@@ -224,6 +224,19 @@ class MemoryTest(unittest.TestCase):
         m.learn("a")
         self.assertEqual(m.need("a"), 23 * GIB)
 
+    def test_a_model_in_use_by_another_slot_is_never_evicted(self):
+        m, o = self.mm({"b": 25 * GIB}, 40)          # "a" needs 29 GiB, 24 free: only evicting b would make room
+        d = m._load(); d["owned"]["b"] = time.time(); m._save(d)
+        with m.slot("b"):                            # another task's round is running on b
+            self.assertEqual(m.busy_models(), {"b"})
+            with self.assertRaises(TimeoutError):
+                m.ensure("a", wait_s=0, poll_s=0)
+            self.assertEqual(o.unloaded, [])
+            self.assertEqual(m.release_idle(), [])   # nor at the end of another run
+        self.assertEqual(m.busy_models(), set())     # the slot is free again
+        m.ensure("a", wait_s=0, poll_s=0)
+        self.assertEqual(o.unloaded, ["b"])
+
     def test_slots_limit_parallel_rounds(self):
         m, _ = self.mm({}, 100)
         m.max_parallel = 1
@@ -419,6 +432,17 @@ class FailureSummaryTest(unittest.TestCase):
         self.assertIn("do not compile", s)
         self.assertIn("error[E0599]: no function or associated item named `generate`", s)
         self.assertNotIn("could not compile", s)            # cargo's closing line adds nothing
+
+    def test_script_messages_marked_for_the_executor(self):
+        out = ("running 21 tests\ntest result: ok.\nsecret expected value: 1230\n"
+               "ACCEPTANCE: no test fails when the company NIF is pseudonymised too\n"
+               "ACCEPTANCE: no test fails when the company NIF is pseudonymised too\n"
+               "FAIL: something unittest-shaped\n")
+        s = self.summary(out)
+        self.assertIn("no test fails when the company NIF is pseudonymised too", s)
+        self.assertEqual(s.count("company NIF"), 1)
+        self.assertNotIn("1230", s)
+        self.assertNotIn("unittest-shaped", s)          # marked lines win over guessed test names
 
     def test_nothing_recognised(self):
         self.assertIn("see the criteria", self.summary("something went wrong\n"))
