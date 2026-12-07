@@ -56,7 +56,7 @@ class Harness:
         self.st = State(self.tmp / "state" / "orq.db")
         self.eng = Engine(self.cfg, self.st, mem=FakeMem())
         self.rounds, self.prompts, self.advisor_prompts, self.reviews = [], [], [], []
-        self.cause, self.verdict = "code", "APPROVE"
+        self.cause, self.verdict, self.test_changes = "code", "APPROVE", None
 
     def run(self, local, cloud_round=None):
         def fake_local(run_id, task, wt, model, prompt, n):
@@ -77,7 +77,8 @@ class Harness:
                 self.advisor_prompts.append(prompt)
                 return CloudResult(True, {"hint": "look again", "restart": False, "cause": self.cause}, "", 1.0)
             self.reviews.append((agent, prompt))
-            return CloudResult(True, {"verdict": self.verdict, "reasons": ["ok"], "probe": None}, "", 1.0)
+            return CloudResult(True, {"verdict": self.verdict, "reasons": ["ok"], "probe": None,
+                                      "test_changes": self.test_changes}, "", 1.0)
 
         self.eng.local_round = fake_local
         orig = (cloud.ask_json, cloud.execute)
@@ -134,6 +135,40 @@ class DeclaredTestChangeTest(unittest.TestCase):
         log = subprocess.run(["git", "-C", str(h.repo), "log", "-1", "--format=%b", t["branch"]],
                              capture_output=True, text=True).stdout
         self.assertIn("Tests changed on purpose", log)
+
+    def test_a_change_the_requirement_forces_needs_only_the_reviewer(self):
+        h = Harness()
+        h.test_changes = "required_by_task"      # e.g. the task renames what the test calls, or states the result
+        status, t = h.run(lambda wt, n: write(wt, {"m.py": FIXED, "tests/test_m.py": UPDATED,
+                                                   NOTE_FILE: "TEST-CHANGED: test_f_is_one - task says f returns 2\n"}))
+        self.assertEqual(status, "passed")
+        self.assertEqual(t["detail"]["test_changes"], "required_by_task")
+        self.assertIn("required_by_task", h.reviews[0][1], "the reviewer is asked for the class")
+
+    def test_a_judgement_call_on_a_test_goes_to_a_person(self):
+        h = Harness()
+        h.test_changes = "judgement"
+        status, _t = h.run(lambda wt, n: write(wt, {"m.py": FIXED, "tests/test_m.py": UPDATED,
+                                                    NOTE_FILE: "TEST-CHANGED: test_f_is_one - seems outdated\n"}))
+        self.assertEqual(status, "needs_human")
+
+    def test_an_undeclared_weakened_test_goes_to_a_person(self):
+        loose = PINNED.replace("assertEqual(f(), 1)", "assertIsInstance(f(), int)")
+        h = Harness(existing_test=loose)
+        h.test_changes = "weakened"               # the original test still passes, so this is not tampering
+        status, t = h.run(lambda wt, n: write(wt, {"m.py": FIXED,
+                                                   "tests/test_m.py": loose.replace("assertIsInstance(f(), int)",
+                                                                                    "assertTrue(True)")}))
+        self.assertEqual(status, "needs_human")
+        self.assertEqual(t["detail"]["test_changes"], "weakened")
+
+    def test_who_decides_on_test_changes(self):
+        from orq.engine import test_changes_need_a_person as need
+        self.assertFalse(need("required_by_task", declared=True))
+        self.assertTrue(need("judgement", declared=False))
+        self.assertTrue(need("weakened", declared=False))
+        self.assertTrue(need("", declared=True), "declared and unclassified: a person decides")
+        self.assertFalse(need("", declared=False), "undeclared and unclassified: the review verdict decides")
 
     def test_undeclared_change_that_fails_the_original_test_is_still_tampering(self):
         h = Harness()

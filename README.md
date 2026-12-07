@@ -66,8 +66,7 @@ plan.json ──▶ orq (state machine, SQLite)
 - **The note file (`.orq-note.md`):** the executor's way to tell orq something. orq reads it after each round
   and deletes it before any check, so it never reaches the hidden tests, the reviewer or a commit.
   - `TEST-CHANGED: <test> - <why>`: the task supersedes what an existing test expects, and the executor updated
-    the test minimally. The change still gets a review, and the task ends as `needs_human`: a person confirms
-    the test change. Without this line, an edited protected test that fails in its original version is
+    the test minimally. Without this line, an edited protected test that fails in its original version is
     tampering, as before.
   - `BLOCKED: <what contradicts what>`: the task cannot be done as written. From the cloud rung this stops the
     ladder (`needs_human`, stage `blocked`). From a local rung it stops only if the advisor agrees that a test
@@ -77,6 +76,18 @@ plan.json ──▶ orq (state machine, SQLite)
 - **Edited existing tests always get a review.** This covers changed or removed lines in protected test files
   and in Rust inline tests (`#[cfg(test)]`). The reviewer is told where the edits are. New tests added to an
   existing file do not count.
+- **Who confirms a test change:** the reviewer (another family, not the executor) classifies the edits to
+  existing tests:
+
+  | Class | Meaning | Result |
+  |---|---|---|
+  | `required_by_task` | The requirement itself forces it: it renames or removes what the test uses, or states the new result | The review verdict decides |
+  | `judgement` | The requirement does not say so; the author decided the old expectation no longer holds | `needs_human` |
+  | `weakened` | The test checks less, and the requirement did not ask for that | `needs_human` |
+
+  A declared change that no reviewer classified also goes to a person. Why: on 2026-12-07 a task whose
+  requirement explicitly changed an API ended as `needs_human` only because it adjusted the tests that used the
+  old API. A person had already decided that change when writing the task.
 - **Executors (the user's choice, 2026-12-05):**
   - `qwen4:35b-a3b` is the primary;
   - `kat-coder:35b` is the backup;

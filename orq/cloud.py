@@ -30,6 +30,8 @@ VERDICT_SCHEMA = {
         "reasons": {"type": "array", "items": {"type": "string"}},
         "probe": {"type": ["string", "null"],
                   "description": "For SUSPECT only: a short shell command that FAILS on the defect, or null"},
+        "test_changes": {"type": ["string", "null"], "enum": ["required_by_task", "judgement", "weakened", None],
+                         "description": "Only when the prompt lists changed existing tests: their class, else null"},
     },
     "required": ["verdict", "reasons", "probe"],
 }

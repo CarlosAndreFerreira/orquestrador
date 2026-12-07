@@ -182,6 +182,15 @@ def compile_errors(output: str, limit: int = 5, width: int = 200) -> list[str]:
     return [ln[:width] for ln in dict.fromkeys(lines)][:limit]
 
 
+def test_changes_need_a_person(test_changes: str, declared: bool) -> bool:
+    """After an approving review, do edits to existing tests still need a person? Yes when the reviewer found them
+    to be a judgement call or a weakening, and when the executor declared them and no reviewer classified them.
+    Undeclared edits without a class keep the earlier rule: the review verdict decides."""
+    if test_changes in ("judgement", "weakened"):
+        return True
+    return test_changes == "" and declared
+
+
 class Engine:
     def __init__(self, cfg: dict, state: State, mem: MemoryManager | None = None):
         self.cfg, self.state = cfg, state
@@ -412,7 +421,9 @@ class Engine:
 
     # ---------------------------------------------------------------- review (the police)
     def review(self, run_id: str, task: Task, wt: Path, base: str, author: str,
-               test_notes: list[str] | tuple = ()) -> tuple[str, list[str]]:
+               test_notes: list[str] | tuple = ()) -> tuple[str, list[str], str]:
+        """(verdict, reasons, test_changes). test_changes is the reviewer's class of the edits to existing tests
+        ("required_by_task", "judgement", "weakened"), or "" when there were none or it gave no class."""
         self.restore_harness(run_id, task, wt, base)     # check() already refused such changes; defence in depth
         _l, _p, patch = verify.diff_stats(wt, base)
         # Reviewers run read-only: a reviewer that tries a shell command is blocked and agy then ends with no
@@ -424,8 +435,13 @@ class Engine:
                   f"of it (probe). Otherwise APPROVE.\n\nRequirement: {task.goal}\nCriteria:\n" +
                   "\n".join(f"- {c}" for c in task.criteria) +
                   ("\n\nExisting test code was changed:\n" + "\n".join(f"- {t}" for t in test_notes) +
-                   "\nCheck each change: it must not weaken what the test checks, and the requirement must need "
-                   "it. A weakened test is a concrete defect.\n" if test_notes else "") +
+                   "\nCheck each change and set test_changes:\n"
+                   "- \"required_by_task\": the requirement itself makes the change necessary: it renames or "
+                   "removes what the test uses, or it states the new behaviour the test now expects;\n"
+                   "- \"judgement\": the requirement does not say so; the author decided that the old expectation "
+                   "no longer holds (a person must confirm this);\n"
+                   "- \"weakened\": the test now checks less than before without the requirement asking for it "
+                   "(a concrete defect).\n" if test_notes else "") +
                   f"\n\nDiff against {base[:12]}:\n{patch[-20000:]}\n")
         notes = []
         for who in policy.reviewers(self.cfg, author):          # never the author's family; next one if unavailable
@@ -446,17 +462,21 @@ class Engine:
             if cloud.unavailable(r.error):
                 self.down[who] = r.error[:120]
         else:
-            return "needs_human", notes or ["no reviewer of another family is configured"]
+            return "needs_human", notes or ["no reviewer of another family is configured"], ""
         reasons = notes + list(r.data.get("reasons") or [])
+        tc = r.data.get("test_changes") or ""
+        tc = tc if test_notes and tc in ("required_by_task", "judgement", "weakened") else ""
+        if tc:
+            reasons.append(f"test changes judged {tc} by {who}")
         if r.data["verdict"] == "APPROVE":
-            return "approved", reasons + [f"approved by {who}"]
+            return "approved", reasons + [f"approved by {who}"], tc
         probe = r.data.get("probe")
         if probe:   # stage 2: confirm the defect by running the probe (sandboxed, no network, on a copy)
             res = verify.probe(wt, probe, sandboxed=self.sandboxed)
             self.state.event("probe", run_id, task.id, who, outcome="confirmed" if not res.ok else "not_confirmed")
             if not res.ok:
-                return "rejected", reasons + [f"probe failed as predicted: {probe}", res.output[-1500:]]
-        return "needs_human", reasons + ["SUSPECT without a confirming probe"]
+                return "rejected", reasons + [f"probe failed as predicted: {probe}", res.output[-1500:]], tc
+        return "needs_human", reasons + ["SUSPECT without a confirming probe"], tc
 
     # ---------------------------------------------------------------- one task
     def stack(self, repo: Path, wt: Path, run_id: str, task: Task) -> str:
@@ -598,13 +618,14 @@ class Engine:
         edits = self.test_edits(wt, base)
         notes = ([f"declared by the executor: {d}" for d in declared] +
                  [f"edited existing test code: {e}" for e in edits[:20]])
-        verdict, reasons = "not_reviewed", []
+        verdict, reasons, tc = "not_reviewed", [], ""
         if policy.needs_review(self.cfg, level, escalated) or edits:
-            verdict, reasons = self.review(run_id, task, wt, base, author, test_notes=notes if edits else ())
+            verdict, reasons, tc = self.review(run_id, task, wt, base, author, test_notes=notes if edits else ())
         status = {"approved": "passed", "not_reviewed": "passed", "rejected": "failed"}.get(verdict, "needs_human")
-        if declared and edits and status == "passed":
-            # The executor says the task supersedes an existing test: a specification decision, so a person
-            # confirms it (AQP tdd-loop: "If a test is wrong, say why and ask").
+        if edits and status == "passed" and test_changes_need_a_person(tc, bool(declared)):
+            # The old expectation was dropped on someone's judgement, not because the requirement says so: a
+            # specification decision, so a person confirms it (AQP tdd-loop: "If a test is wrong, say why and ask").
+            # Changes the requirement itself forces (an API rename, a stated new result) only need the reviewer.
             status = "needs_human"
             reasons = reasons + ["existing tests changed on purpose; confirm:"] + notes
         elif declared and not edits:
@@ -619,7 +640,7 @@ class Engine:
             branch = f"orq/{run_id}/{task.id}"
             self.git(repo, "fetch", "--quiet", "--no-tags", str(wt), f"{branch}:{branch}")
         self.state.set_task(run_id, task.id, status, author=author, risk=level, review=verdict, reasons=reasons,
-                            lines=lines, test_edits=edits[:20], declared=list(declared))
+                            lines=lines, test_edits=edits[:20], declared=list(declared), test_changes=tc)
         self.cleanup(repo, wt, keep=status == "failed")
         return status
 
@@ -641,9 +662,9 @@ class Engine:
                 if not ok:
                     out["check_output"] = msg[-2000:]
             edits = self.test_edits(wt, base_sha)
-            verdict, reasons = self.review(review_id, task, wt, base_sha, author,
-                                           test_notes=[f"edited existing test code: {e}" for e in edits[:20]])
-            out.update(verdict=verdict, reasons=reasons, test_edits=edits[:20])
+            verdict, reasons, tc = self.review(review_id, task, wt, base_sha, author,
+                                               test_notes=[f"edited existing test code: {e}" for e in edits[:20]])
+            out.update(verdict=verdict, reasons=reasons, test_edits=edits[:20], test_changes=tc)
             return out
         finally:
             self.cleanup(repo, wt)

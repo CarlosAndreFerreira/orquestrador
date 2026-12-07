@@ -210,7 +210,7 @@ class EngineTest(unittest.TestCase):
         try:
             st.add_run("r1", str(pf), str(repo))
             task = plan_mod.load(pf, repo).tasks[0]
-            verdict, _ = eng.review("r1", task, wt, eng.git(repo, "rev-parse", "HEAD"), "kat-coder:35b")
+            verdict, _, _ = eng.review("r1", task, wt, eng.git(repo, "rev-parse", "HEAD"), "kat-coder:35b")
         finally:
             cloud.ask_json = orig
         self.assertEqual(verdict, "approved")

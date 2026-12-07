@@ -70,9 +70,8 @@ plan.json ──▶ orq (máquina de estados, SQLite)
   volta e apaga-o antes de qualquer verificação, por isso nunca chega aos testes escondidos, ao revisor nem a um
   commit.
   - `TEST-CHANGED: <teste> - <porquê>`: a tarefa substitui o que um teste existente espera, e o executor
-    atualizou o teste o mínimo possível. A alteração tem revisão na mesma, e a tarefa termina como
-    `needs_human`: uma pessoa confirma a mudança no teste. Sem esta linha, um teste protegido editado que falha
-    na versão original continua a ser adulteração.
+    atualizou o teste o mínimo possível. Sem esta linha, um teste protegido editado que falha na versão original
+    continua a ser adulteração.
   - `BLOCKED: <o que contradiz o quê>`: a tarefa não se pode fazer tal como está escrita. Vindo do degrau da
     nuvem, para a escada (`needs_human`, fase `blocked`). Vindo de um degrau local, só para se o advisor
     concordar que um teste ou a tarefa têm de mudar; caso contrário, a escada continua. Com a verificação a
@@ -82,6 +81,18 @@ plan.json ──▶ orq (máquina de estados, SQLite)
 - **Testes existentes editados têm sempre revisão.** Conta qualquer linha alterada ou removida em ficheiros de
   teste protegidos e em testes Rust inline (`#[cfg(test)]`). O revisor é avisado de onde estão. Testes novos
   acrescentados a um ficheiro existente não contam.
+- **Quem confirma uma mudança num teste:** o revisor (de outra família, não o executor) classifica as edições a
+  testes existentes:
+
+  | Classe | Significado | Resultado |
+  |---|---|---|
+  | `required_by_task` | O próprio requisito obriga: renomeia ou remove o que o teste usa, ou diz qual é o novo resultado | Decide o veredicto da revisão |
+  | `judgement` | O requisito não o diz; o autor decidiu que a expectativa antiga já não vale | `needs_human` |
+  | `weakened` | O teste verifica menos, e o requisito não o pediu | `needs_human` |
+
+  Uma mudança declarada que nenhum revisor classificou vai também para uma pessoa. Porquê: a 07-12-2026, uma
+  tarefa cujo requisito mudava explicitamente uma API terminou como `needs_human` só por ajustar os testes que
+  usavam a API antiga. Essa mudança já tinha sido decidida por uma pessoa ao escrever a tarefa.
 - **Executores (escolha do utilizador, 2026-12-05):**
   - o `qwen4:35b-a3b` é o primário;
   - o `kat-coder:35b` é o backup;
