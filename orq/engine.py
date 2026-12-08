@@ -303,7 +303,8 @@ class Engine:
         if not g.ok:
             return False, "gate", g.output
         if task.acceptance_dir:
-            a = verify.acceptance(wt, task.acceptance_dir, task.acceptance_cmd, sandboxed=self.sandboxed)
+            a = verify.acceptance(wt, task.acceptance_dir, task.acceptance_cmd, sandboxed=self.sandboxed,
+                                  network=task.acceptance_network)
             if not a.ok:
                 return False, "acceptance", a.output
         _lines, pairs, _patch = verify.diff_stats(wt, base)
@@ -601,7 +602,8 @@ class Engine:
                 return "blocked"
         if task.acceptance_dir:
             # Checked in the clone: a merged base exists only there.
-            c = verify.acceptance_fails_on_base(wt, base, task.acceptance_dir, task.acceptance_cmd, self.sandboxed)
+            c = verify.acceptance_fails_on_base(wt, base, task.acceptance_dir, task.acceptance_cmd, self.sandboxed,
+                                                 network=task.acceptance_network)
             if not c.ok:
                 st.set_task(run_id, task.id, "invalid_acceptance", reason="acceptance tests pass on the base commit")
                 self.cleanup(repo, wt)

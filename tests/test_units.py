@@ -320,6 +320,20 @@ class VerifyTest(unittest.TestCase):
         self.assertTrue(verify.acceptance(self.repo, self.acc, self.cmd, sandboxed=sb).ok)
         self.assertFalse((self.repo / "tests/test_hidden_m.py").exists())
 
+    def test_only_acceptance_with_network_flag_gets_the_network(self):
+        seen = []
+        real = sandbox.wrap
+        def spy(cmd, rw=(), ro=(), no_network=False):
+            seen.append(no_network)
+            return real(cmd, rw=rw, ro=ro, no_network=no_network)
+        from unittest import mock
+        (self.repo / "m.py").write_text("def f():\n    return 2\n")
+        with mock.patch.object(sandbox, "wrap", spy):
+            verify.acceptance(self.repo, self.acc, self.cmd, sandboxed=True)
+            verify.acceptance(self.repo, self.acc, self.cmd, sandboxed=True, network=True)
+            verify.gate(self.repo, ["true"], sandboxed=True)
+        self.assertEqual(seen, [True, False, True])
+
     def test_copies_keep_dangling_symlinks(self):
         # ruff ships fuzz/corpus symlinks to generated files: copytree without symlinks=True crashed the run
         sb = sandbox.available()

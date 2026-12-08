@@ -164,6 +164,10 @@ O `doctor` verifica as ferramentas, os modelos configurados no Ollama, o sandbox
    ```json
    {"id": "app-licenca", "depends_on": ["core-licenca"], "goal": "...", "gate": ["cargo test -p at-app"]}
    ```
+
+   As verificações correm sem rede. Se os testes escondidos precisarem dela (por exemplo, ligam a um servidor
+   público), acrescenta `"network": true` ao `acceptance` da tarefa. Só a verificação de aceitação tem rede; o
+   executor e o gate nunca têm.
 2. **Corre o plano:**
 
    ```bash

@@ -156,6 +156,10 @@ bin/orq doctor
    ```json
    {"id": "app-licence", "depends_on": ["core-licence"], "goal": "...", "gate": ["cargo test -p at-app"]}
    ```
+
+   Checks run with no network. If the hidden tests need it (for example, they connect to a public host), add
+   `"network": true` to the task's `acceptance`. Only the acceptance check gets the network; the executor and
+   the gate never do.
 2. **Run it:**
 
    ```bash

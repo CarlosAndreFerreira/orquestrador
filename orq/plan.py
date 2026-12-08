@@ -21,6 +21,9 @@ class Task:
     # Earlier tasks of the same plan this one builds on: it starts from their results (merged), not from the
     # plan base, and it is not run unless they all passed.
     depends_on: list[str] = field(default_factory=list)
+    # Hidden tests that need the network (e.g. tokio's io_driver tests connect to a public host): only the
+    # acceptance check gets it; the executor and the gate never do.
+    acceptance_network: bool = False
 
 
 @dataclass
@@ -64,6 +67,7 @@ def load(path: str | Path, repo: Path) -> Plan:
             if dep not in done:     # earlier tasks only: this also rules out cycles and self-dependencies
                 raise ValueError(f"plan: task {tid} depends on {dep!r}, which is not an earlier task of this plan")
         tasks.append(Task(tid, t["goal"].strip(), [str(c) for c in t.get("criteria", [])], [str(g) for g in gate],
-                          acc_dir, acc.get("command"), [str(f) for f in t.get("files", [])], [str(d) for d in deps]))
+                          acc_dir, acc.get("command"), [str(f) for f in t.get("files", [])], [str(d) for d in deps],
+                          bool(acc.get("network", False))))
         done.add(tid)
     return Plan(str(d.get("title", path.stem)), str(d.get("base", "HEAD")), tasks, path)

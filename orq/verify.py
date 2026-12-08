@@ -25,12 +25,13 @@ class Check:
     output: str
 
 
-def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool, ro: tuple = ()) -> Check:
+def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool, ro: tuple = (),
+                network: bool = False) -> Check:
     outs = []
     for c in commands:
         cmd = ["bash", "-c", c]
         if sandboxed:
-            cmd = sandbox.wrap(cmd, rw=(cwd,), ro=ro, no_network=True)
+            cmd = sandbox.wrap(cmd, rw=(cwd,), ro=ro, no_network=not network)
         r = proc.run(cmd, cwd=cwd, timeout=timeout)
         outs.append(f"$ {c}\n{r.output.strip()}\n[{r.status}]")
         if not r.ok:
@@ -42,7 +43,8 @@ def gate(worktree: Path, commands: list[str], timeout: float = 600, sandboxed: b
     return _run_checks(commands, worktree, timeout, sandboxed)
 
 
-def acceptance(worktree: Path, tests_dir: Path, command: str, timeout: float = 600, sandboxed: bool = True) -> Check:
+def acceptance(worktree: Path, tests_dir: Path, command: str, timeout: float = 600, sandboxed: bool = True,
+               network: bool = False) -> Check:
     """Run hidden tests on a copy of the worktree, so the executor's worktree never contains them.
 
     Two traps of build caches shared with the worktree (seen 2026-12-07 with cargo):
@@ -56,16 +58,17 @@ def acceptance(worktree: Path, tests_dir: Path, command: str, timeout: float = 6
         shutil.copytree(worktree, copy, symlinks=True,
                         ignore=shutil.ignore_patterns(".git", "__pycache__", ".agent-memory"))
         shutil.copytree(tests_dir, copy, dirs_exist_ok=True, copy_function=shutil.copy)
-        return _run_checks([command], copy, timeout, sandboxed, ro=(worktree,))
+        return _run_checks([command], copy, timeout, sandboxed, ro=(worktree,), network=network)
 
 
-def acceptance_fails_on_base(repo: Path, base: str, tests_dir: Path, command: str, sandboxed: bool = True) -> Check:
+def acceptance_fails_on_base(repo: Path, base: str, tests_dir: Path, command: str, sandboxed: bool = True,
+                             network: bool = False) -> Check:
     with tempfile.TemporaryDirectory(prefix="orq-base-") as t:
         wt = Path(t) / "base"
         subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(wt), base],
                        check=True, capture_output=True)
         try:
-            r = acceptance(wt, tests_dir, command, sandboxed=sandboxed)
+            r = acceptance(wt, tests_dir, command, sandboxed=sandboxed, network=network)
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt)], capture_output=True)
     return Check(not r.ok, r.output)
