@@ -186,6 +186,20 @@ O `doctor` verifica as ferramentas, os modelos configurados no Ollama, o sandbox
 
    `--author` diz quem escreveu a alteração; o revisor nunca é da mesma família. Usa-o quando acabas tu uma
    tarefa que falhou, para a tua correção ter também uma revisão independente.
+5. **Vê o que o registo diz** sobre todos os runs:
+
+   ```bash
+   bin/orq stats
+   ```
+
+   Contagens por modelo (voltas, voltas que passam, voltas que passam à primeira, tempo mediano), o que
+   aconteceu depois de uma falha repetida (o mesmo modelo outra vez ou outro), e os resultados das tarefas.
+   Contagens, não taxas. Uma volta que passou as verificações, mas cuja alteração um revisor rejeitou com
+   uma sonda confirmada, não conta como passada. Cada volta do executor fica registada como evento `round`, com as características da
+   tarefa, o tamanho do diff, os testes que falham e se a falha repetiu a anterior; cada tarefa acaba com um
+   evento `task_end` (resultado, voltas, chamadas à nuvem). São os dados para futuras regras de decisão. Os
+   runs anteriores a este registo são reconstruídos a partir dos eventos de volta e de verificação, só com o
+   modelo e o resultado.
 
 ### A partir do Claude Code, do Antigravity ou do telemóvel
 

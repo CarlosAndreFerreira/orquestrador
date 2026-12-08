@@ -197,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     rv.add_argument("--task", help="task id in the plan")
     rv.add_argument("--goal", help="requirement text, when there is no plan")
     rv.add_argument("--no-checks", action="store_true", help="skip the gate and hidden tests")
+    sub.add_parser("stats", help="counts per model and per outcome from all logged runs")
     sub.add_parser("doctor", help="check the environment")
     sub.add_parser("mcp", help="serve the MCP tools on stdio (for Claude Code / Antigravity)")
     w = sub.add_parser("_worker", help=argparse.SUPPRESS); w.add_argument("run_id")
@@ -218,6 +219,11 @@ def main(argv: list[str] | None = None) -> int:
                          not args.no_checks)
         print(json.dumps(res, indent=1, ensure_ascii=False))
         return 0 if res["verdict"] == "approved" and res.get("checks", "passed") == "passed" else 1
+    elif args.cmd == "stats":
+        from orq import stats
+        st = _state(cfg)
+        print(json.dumps(stats.summarize(stats.rounds(st.all_events(stats.KINDS)),
+                                         st.all_tasks()), indent=1))
     elif args.cmd == "doctor":
         res = doctor(cfg)
         print(json.dumps(res, indent=1))

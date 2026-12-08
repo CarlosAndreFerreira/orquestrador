@@ -119,6 +119,33 @@ class EngineTest(unittest.TestCase):
         self.assertNotIn("Co-Authored-By", log)
         self.assertIn("orq run r1", st.run("r1")["report"])
 
+    def test_every_round_and_the_task_end_are_logged_for_later_decisions(self):
+        def beh(model, wt, n):
+            val = 2 if model == config.DEFAULTS["executor"]["backup"] else 3
+            (wt / "m.py").write_text(f"def f():\n    return {val}\n")
+        res, calls, st, _ = self.run_with(beh)
+        primary, backup = config.DEFAULTS["executor"]["primary"], config.DEFAULTS["executor"]["backup"]
+        rounds = [json.loads(e["detail"]) | {k: e[k] for k in ("model", "outcome", "seconds")}
+                  for e in st.events("r1") if e["kind"] == "round"]
+        self.assertEqual([r["model"] for r in rounds], [primary, primary, primary, backup])
+        self.assertEqual([r["outcome"] for r in rounds], ["acceptance", "acceptance", "acceptance", "passed"])
+        self.assertEqual([r["n"] for r in rounds], [1, 2, 3, 4])
+        # The same failure again: the signal for "stop insisting with this model".
+        self.assertEqual([r["repeated"] for r in rounds], [False, True, True, False])
+        self.assertEqual([r["with_hint"] for r in rounds], [False, False, True, False])
+        first = rounds[0]
+        self.assertEqual(first["v"], 1)
+        self.assertEqual((first["criteria"], first["gate"], first["acceptance"]), (1, 1, True))
+        self.assertEqual((first["diff_files"], first["languages"]), (1, [".py"]))
+        self.assertGreater(first["check_seconds"], 0)       # the fake executor itself takes no time
+        end = [e for e in st.events("r1") if e["kind"] == "task_end"]
+        self.assertEqual(len(end), 1)
+        d = json.loads(end[0]["detail"])
+        self.assertEqual((end[0]["outcome"], d["rounds"], d["cloud_calls"]), ("passed", 4, 2))
+        self.assertEqual(d["v"], 1)
+        self.assertEqual((d["escalated"], d["review"]), (True, "approved"))
+        self.assertEqual([r["review"] for r in rounds], ["", "", "", "approved"])
+
     def test_first_round_pass_low_risk_is_not_reviewed(self):
         res, calls, st, _ = self.run_with(lambda m, wt, n: (wt / "m.py").write_text("def f():\n    return 2\n"))
         self.assertEqual(res["t1"], "passed")
@@ -376,6 +403,11 @@ class EngineTest(unittest.TestCase):
         self.assertIn("auth_helper.py leaks", self.prompts[1])
         self.assertIn(self.NO_HELPER, self.prompts[1])
         self.assertEqual(st.tasks("r1")[0]["detail"]["review"], "approved")
+        # The first round passed the checks but was rejected: the log must not count it as a success.
+        from orq import stats
+        rs = stats.rounds(st.events("r1"))
+        self.assertEqual([(r["outcome"], r["review"]) for r in rs], [("passed", "rejected"), ("passed", "approved")])
+        self.assertEqual([stats.success(r) for r in rs], [False, True])
 
     def test_the_confirmed_probe_runs_again_before_a_new_review(self):
         def beh(model, wt, n):

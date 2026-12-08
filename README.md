@@ -178,6 +178,19 @@ bin/orq doctor
 
    `--author` names who wrote the change; the reviewer is never of the same family. Use it when you finish a
    failed task yourself, so your fix gets an independent review too.
+5. **See what the log says** about all past runs:
+
+   ```bash
+   bin/orq stats
+   ```
+
+   Counts per model (rounds, passes, first-round passes, median time), what happened after a repeated failure
+   (same model again or another one), and task outcomes. Raw counts, not rates. A round whose checks passed
+   but whose change a reviewer then rejected with a confirmed probe is not counted as a pass. Each executor round is logged
+   as a `round` event with the task's features, the diff size, the failing tests and whether the failure
+   repeated the previous one; each task ends with a `task_end` event (outcome, rounds, cloud calls). This is
+   the data for later decision rules. Runs from before this log are rebuilt from their round and check
+   events, with the model and outcome only.
 
 ### From Claude Code, Antigravity or your phone
 

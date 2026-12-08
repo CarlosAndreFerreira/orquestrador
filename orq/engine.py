@@ -9,6 +9,7 @@ build lane (see config.py); plan order decides which ready task starts first.
 """
 from __future__ import annotations
 
+import json
 import queue
 import re
 import shutil
@@ -212,6 +213,9 @@ def test_changes_need_a_person(test_changes: str, declared: bool) -> bool:
     if test_changes in ("judgement", "weakened"):
         return True
     return test_changes == "" and declared
+
+
+LOG_VERSION = 1      # version of the round and task_end records; bump it when a key changes meaning
 
 
 @dataclass
@@ -543,6 +547,47 @@ class Engine:
         return self.git(wt, "rev-parse", "HEAD")
 
     def run_task(self, run_id: str, plan: Plan, task: Task, repo: Path, base: str) -> str:
+        """Run one task and log a task_end event with its outcome, for `orq stats` and later decision rules."""
+        t0, status = time.monotonic(), "crashed"
+        try:
+            status = self._run_task(run_id, plan, task, repo, base)
+            return status
+        finally:
+            rs = [json.loads(e["detail"]) for e in self.state.events(run_id)
+                  if e["task_id"] == task.id and e["kind"] == "round"]
+            d = self.task_detail(run_id, task.id)
+            self.state.event("task_end", run_id, task.id, seconds=round(time.monotonic() - t0, 1),
+                             outcome=status, v=LOG_VERSION, rounds=len(rs),
+                             cloud_calls=self.state.cloud_calls(run_id, task.id),
+                             escalated=any(r.get("step", 0) > 0 for r in rs), review=d.get("review", ""),
+                             risk=d.get("risk", ""), stage=d.get("stage", ""))
+
+    def task_detail(self, run_id: str, task_id: str) -> dict:
+        return next((t["detail"] for t in self.state.tasks(run_id) if t["task_id"] == task_id), {})
+
+    def log_round(self, run_id: str, task: Task, wt: Path, base: str, n: int, i: int, step, author: str,
+                  round_status: str, stage: str, out: str, attempts: list, timing: tuple[float, float],
+                  review: str = "") -> None:
+        """One record per executor round with the features a decision rule could use (stable keys, v=1).
+        seconds is the executor's time only (as in the older local_round events); check_seconds is the gate,
+        hidden tests and probe. review is the verdict when the checks passed ("" when they did not)."""
+        names = tuple(failing_test_names(out)) if stage in ("gate", "acceptance") else ()
+        sig = (stage, names)
+        lines, pairs, _ = verify.diff_stats(wt, base)
+        ex = next((e for e in reversed(self.state.events(run_id))
+                   if e["task_id"] == task.id and e["kind"] in ("local_round", "cloud_round")), None)
+        self.state.event(
+            "round", run_id, task.id, step.agent, author, ex["tokens_in"] if ex else 0, ex["tokens_out"] if ex else 0,
+            seconds=round(timing[0], 2), outcome=stage,
+            v=LOG_VERSION, n=n, step=i, step_kind=step.kind, fresh=step.fresh, with_hint=step.with_hint,
+            status=round_status, check_seconds=round(timing[1], 2), review=review,
+            repeated=stage != "passed" and bool(attempts) and attempts[-1][1] == sig,
+            failing=list(names[:10]), diff_lines=lines, diff_files=len(pairs),
+            languages=sorted({Path(p).suffix for _, p in pairs if Path(p).suffix}),
+            goal_chars=len(task.goal), criteria=len(task.criteria), gate=len(task.gate),
+            acceptance=task.acceptance_dir is not None, files=len(task.files), depends_on=len(task.depends_on))
+
+    def _run_task(self, run_id: str, plan: Plan, task: Task, repo: Path, base: str) -> str:
         st, cfg = self.state, self.cfg
         branch = f"orq/{run_id}/{task.id}"
         wt = Path(cfg["paths"]["state"]) / "runs" / run_id / "worktrees" / task.id
@@ -600,6 +645,7 @@ class Engine:
                 (wt / NOTE_FILE).unlink(missing_ok=True)
                 prompt = exec_prompt(task, skill, history, hint if step.with_hint else None, handoff=handoff,
                                      attempts=attempts)
+                t_round = time.monotonic()
                 if step.kind == "local":
                     round_status, safe = self.local_round(run_id, task, wt, step.model, prompt, n)
                     if not safe:
@@ -610,6 +656,7 @@ class Engine:
                     if not safe:
                         st.set_task(run_id, task.id, "unsafe_stop", reason=f"{step.agent} did not stop cleanly")
                         raise RuntimeError(f"task {task.id}: cloud round {n} did not stop cleanly; run aborted")
+                t_exec = time.monotonic()
                 author = step.model if step.kind == "local" else step.agent
                 note = take_note(wt)
                 if note:
@@ -626,9 +673,18 @@ class Engine:
                     st.event("probe", run_id, task.id, outcome="still_fails" if not res.ok else "passes")
                     if not res.ok:
                         ok, stage, out = False, "review", res.output
+                timing = (t_exec - t_round, time.monotonic() - t_exec)
+                if not ok:
+                    self.log_round(run_id, task, wt, base, n, i, step, author, round_status, stage, out,
+                                   attempts, timing)
                 if ok:      # a BLOCKED claim with a passing check is ignored: the work is done
                     done = self.finish(run_id, plan, task, wt, repo, base, author, escalated, declared,
                                        rejected_before=rejected is not None, retry=retries > 0)
+                    # Logged after the review: checks that passed but a reviewer rejected are not a success.
+                    review = "rejected" if not isinstance(done, str) else self.task_detail(run_id, task.id).get(
+                        "review", "")
+                    self.log_round(run_id, task, wt, base, n, i, step, author, round_status, "passed", out,
+                                   attempts, timing, review=review)
                     if isinstance(done, str):
                         return done
                     rejected, retries = done, retries - 1

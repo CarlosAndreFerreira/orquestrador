@@ -644,3 +644,46 @@ class DoctorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StatsTest(unittest.TestCase):
+    def ev(self, kind, task, model=None, outcome=None, **detail):
+        return {"ts": 0, "run_id": "r", "task_id": task, "kind": kind, "agent": None, "model": model,
+                "seconds": detail.pop("secs", 0), "outcome": outcome, "detail": json.dumps(detail)}
+
+    def test_rounds_come_from_round_events_and_older_runs_are_rebuilt(self):
+        from orq import stats
+        events = [
+            # a run logged since F0
+            self.ev("round", "a", "q", "acceptance", v=1, n=1, repeated=False, seconds=10),
+            self.ev("round", "a", "q", "acceptance", v=1, n=2, repeated=True, seconds=12),
+            self.ev("round", "a", "k", "passed", v=1, n=3, repeated=False, seconds=8),
+            # an older run: one local_round, then its check
+            self.ev("local_round", "b", "q", "exit:0", secs=30),
+            self.ev("check", "b", None, "gate"),
+            self.ev("local_round", "b", "q", "exit:0", secs=20),
+            self.ev("check", "b", None, "passed"),
+            # an older run whose passing round was then rejected by a confirmed probe
+            self.ev("local_round", "c", "k", "exit:0", secs=5),
+            self.ev("check", "c", None, "passed"),
+            self.ev("review", "c", None, "SUSPECT"),
+            self.ev("probe", "c", None, "confirmed"),
+        ]
+        rs = stats.rounds(events)
+        self.assertEqual([(r["task"], r["model"], r["n"], r["outcome"]) for r in rs],
+                         [("a", "q", 1, "acceptance"), ("a", "q", 2, "acceptance"), ("a", "k", 3, "passed"),
+                          ("b", "q", 1, "gate"), ("b", "q", 2, "passed"), ("c", "k", 1, "passed")])
+        self.assertEqual([r["legacy"] for r in rs], [False, False, False, True, True, True])
+        self.assertEqual(rs[-1].get("review"), "rejected")
+        s = stats.summarize(rs, [{"status": "passed"}, {"status": "passed"}, {"status": "failed"}])
+        self.assertEqual(s["rounds"], 6)
+        self.assertEqual(s["legacy_rounds"], 3)
+        self.assertEqual(s["by_model"]["q"]["rounds"], 4)
+        self.assertEqual(s["by_model"]["q"]["passed"], 1)
+        self.assertEqual(s["by_model"]["q"]["first_round"], {"tried": 2, "passed": 0})
+        self.assertEqual(s["by_model"]["k"], {"rounds": 2, "passed": 1, "first_round": {"tried": 1, "passed": 0},
+                                              "median_seconds": 6.5})
+        # After a repeated failure, the next round was a different model and it passed.
+        self.assertEqual(s["after_repeat"], {"same_model": {"tried": 0, "passed": 0},
+                                             "other_model": {"tried": 1, "passed": 1}})
+        self.assertEqual(s["task_outcomes"], {"passed": 2, "failed": 1})

@@ -102,3 +102,20 @@ class State:
     @_locked
     def events(self, run_id: str) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM events WHERE run_id=? ORDER BY ts", (run_id,))]
+
+    @_locked
+    def cloud_calls(self, run_id: str, task_id: str) -> int:
+        """Cloud calls actually made for a task (advisor, review, cloud rung); budget skips do not count."""
+        return self.db.execute("SELECT COUNT(*) FROM events WHERE run_id=? AND task_id=? AND kind IN "
+                               "('advisor','cloud_round','review') AND COALESCE(outcome,'') NOT LIKE 'skipped%'",
+                               (run_id, task_id)).fetchone()[0]
+
+    @_locked
+    def all_events(self, kinds: tuple[str, ...]) -> list[dict]:
+        marks = ",".join("?" * len(kinds))
+        return [dict(r) for r in self.db.execute(f"SELECT * FROM events WHERE kind IN ({marks}) ORDER BY ts, rowid",
+                                                 kinds)]
+
+    @_locked
+    def all_tasks(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT run_id, task_id, status FROM tasks")]
