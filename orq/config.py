@@ -61,6 +61,7 @@ DEFAULTS: dict = {
         "when": "high_risk",             # always | high_risk | never
         "models": {"agy": "gemini-4-neon-medium", "claude": "opus"},   # stage 1 reviewer model per agent
         "max_lines": 300,                # more changed lines than this = high risk
+        "retry_rejected": 1,             # a rejection confirmed by its probe goes back to the executor this often
         "risk_paths": ["auth", "security", "crypto", "migration", ".github/workflows", "Dockerfile",
                        "requirements", "package.json", "pyproject.toml", "setup.py", "Cargo.toml", "go.mod"],
         "protected": ["tests/", "test/", "gate.json"],   # existing files here must not change

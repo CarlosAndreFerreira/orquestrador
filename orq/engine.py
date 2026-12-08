@@ -214,6 +214,19 @@ def test_changes_need_a_person(test_changes: str, declared: bool) -> bool:
     return test_changes == "" and declared
 
 
+@dataclass
+class Rejection:
+    """A review rejection confirmed by its probe, handed back to the executor for one more round."""
+    reasons: list[str]
+    probe: str
+
+    def message(self) -> str:
+        return ("An independent reviewer rejected the change, and its probe confirmed the defect.\n"
+                "Reasons:\n" + "\n".join(f"- {r[:600]}" for r in self.reasons) +
+                f"\nThis command must succeed after your fix:\n  {self.probe}\n"
+                "Fix the defect; keep the checks passing.")
+
+
 class Engine:
     def __init__(self, cfg: dict, state: State, mem: MemoryManager | None = None):
         self.cfg, self.state = cfg, state
@@ -448,9 +461,11 @@ class Engine:
 
     # ---------------------------------------------------------------- review (the police)
     def review(self, run_id: str, task: Task, wt: Path, base: str, author: str,
-               test_notes: list[str] | tuple = ()) -> tuple[str, list[str], str]:
-        """(verdict, reasons, test_changes). test_changes is the reviewer's class of the edits to existing tests
-        ("required_by_task", "judgement", "weakened"), or "" when there were none or it gave no class."""
+               test_notes: list[str] | tuple = ()) -> tuple[str, list[str], str, str]:
+        """(verdict, reasons, test_changes, probe). probe is the reviewer's command that failed as predicted
+        (only with "rejected"), so the next round can run it again. test_changes is the reviewer's class of the
+        edits to existing tests ("required_by_task", "judgement", "weakened"), or "" when there were none or it
+        gave no class."""
         self.restore_harness(run_id, task, wt, base)     # check() already refused such changes; defence in depth
         _l, _p, patch = verify.diff_stats(wt, base)
         # Reviewers run read-only: a reviewer that tries a shell command is blocked and agy then ends with no
@@ -489,21 +504,22 @@ class Engine:
             if cloud.unavailable(r.error):
                 self.down[who] = r.error[:120]
         else:
-            return "needs_human", notes or ["no reviewer of another family is configured"], ""
+            return "needs_human", notes or ["no reviewer of another family is configured"], "", ""
         reasons = notes + list(r.data.get("reasons") or [])
         tc = r.data.get("test_changes") or ""
         tc = tc if test_notes and tc in ("required_by_task", "judgement", "weakened") else ""
         if tc:
             reasons.append(f"test changes judged {tc} by {who}")
         if r.data["verdict"] == "APPROVE":
-            return "approved", reasons + [f"approved by {who}"], tc
+            return "approved", reasons + [f"approved by {who}"], tc, ""
         probe = r.data.get("probe")
         if probe:   # stage 2: confirm the defect by running the probe (sandboxed, no network, on a copy)
             res = verify.probe(wt, probe, sandboxed=self.sandboxed)
             self.state.event("probe", run_id, task.id, who, outcome="confirmed" if not res.ok else "not_confirmed")
             if not res.ok:
-                return "rejected", reasons + [f"probe failed as predicted: {probe}", res.output[-1500:]], tc
-        return "needs_human", reasons + ["SUSPECT without a confirming probe"], tc
+                return ("rejected", reasons + [f"probe failed as predicted: {probe}", res.output[-1500:]], tc,
+                        probe)
+        return "needs_human", reasons + ["SUSPECT without a confirming probe"], tc, ""
 
     # ---------------------------------------------------------------- one task
     def stack(self, repo: Path, wt: Path, run_id: str, task: Task) -> str:
@@ -552,6 +568,8 @@ class Engine:
         attempts: list[tuple[str, tuple]] = []   # (line for the prompt, failure signature)
         declared: list[str] = []                  # tests the executor says the task supersedes (TEST-CHANGED)
         memo: dict = {}                           # base gate result, computed at most once
+        rejected: Rejection | None = None         # the last review rejection confirmed by its probe
+        retries = cfg["review"].get("retry_rejected", 1)
         skill = cfg["skills"].get("execute", "")
         feedback = cfg.get("acceptance_feedback", "summary")
         steps = policy.ladder(cfg)
@@ -601,9 +619,25 @@ class Engine:
                         declared = note.tests
                 ok, stage, out = self.check(task, wt, base, declared)
                 st.event("check", run_id, task.id, outcome=stage)
+                if ok and rejected:
+                    # The reviewer's probe failed on the rejected code. Run it again first: if it still fails,
+                    # the defect is still there, and no reviewer call is spent to find that out.
+                    res = verify.probe(wt, rejected.probe, sandboxed=self.sandboxed)
+                    st.event("probe", run_id, task.id, outcome="still_fails" if not res.ok else "passes")
+                    if not res.ok:
+                        ok, stage, out = False, "review", res.output
                 if ok:      # a BLOCKED claim with a passing check is ignored: the work is done
-                    return self.finish(run_id, plan, task, wt, repo, base, author, escalated, declared)
-                if stage == "gate":
+                    done = self.finish(run_id, plan, task, wt, repo, base, author, escalated, declared,
+                                       rejected_before=rejected is not None, retry=retries > 0)
+                    if isinstance(done, str):
+                        return done
+                    rejected, retries = done, retries - 1
+                    stage, msg = "review", done.message()
+                    st.event("review_retry", run_id, task.id, author, outcome="rejected")
+                elif stage == "review":
+                    msg = (f"The reviewer's probe still fails:\n  {rejected.probe}\n{out[-1500:]}\n"
+                           f"Earlier review:\n{rejected.message()}")
+                elif stage == "gate":
                     msg, base_red = self.explain_gate(task, wt, base, out, memo)
                     if base_red:    # red baseline: no executor can fix this (tdd-loop: stop and report)
                         self.keep_branch(run_id, plan, task, wt, repo, author, "base_red", msg)
@@ -617,8 +651,8 @@ class Engine:
                 names = tuple(failing_test_names(out)) if stage in ("gate", "acceptance") else ()
                 attempts.append((f"- round {n} ({author}, {round_status}): {stage} failed" +
                                  (f": {', '.join(names[:5])}" if names else ""), (stage, names)))
-                if note and note.blocked and self.confirm_blocked(run_id, task, wt, step, advisor_step, base,
-                                                                  msg, note.blocked, attempts):
+                if stage != "review" and note and note.blocked and self.confirm_blocked(
+                        run_id, task, wt, step, advisor_step, base, msg, note.blocked, attempts):
                     reason = "; ".join(note.blocked)
                     self.keep_branch(run_id, plan, task, wt, repo, author, "blocked", reason)
                     st.set_task(run_id, task.id, "needs_human", author=author, stage="blocked",
@@ -627,7 +661,8 @@ class Engine:
                     return "needs_human"
                 last_handoff = round_status
                 handoff = worktree_handoff(wt, base, round_status, reset=False)
-        st.set_task(run_id, task.id, "failed", author=author, last=history[-1][-1500:] if history else "")
+        st.set_task(run_id, task.id, "failed", author=author, last=history[-1][-1500:] if history else "",
+                    **({"review": "rejected", "reasons": rejected.reasons} if rejected else {}))
         self.cleanup(repo, wt, keep=True)
         return "failed"
 
@@ -656,15 +691,22 @@ class Engine:
         branch = f"orq/{run_id}/{task.id}"
         self.fetch_branch(repo, wt, branch)
 
-    def finish(self, run_id, plan, task, wt, repo, base, author, escalated, declared=()) -> str:
+    def finish(self, run_id, plan, task, wt, repo, base, author, escalated, declared=(),
+               rejected_before: bool = False, retry: bool = False) -> str | Rejection:
+        """Review (if needed), commit and record a task whose checks passed. With retry, a rejection confirmed by
+        its probe is returned instead of failing the task, so the caller can give it to the executor; a task that
+        was rejected before is always reviewed again, whatever its risk."""
         lines, pairs, _ = verify.diff_stats(wt, base)
         level = policy.risk(self.cfg, lines, [p for _, p in pairs])
         edits = self.test_edits(wt, base)
         notes = ([f"declared by the executor: {d}" for d in declared] +
                  [f"edited existing test code: {e}" for e in edits[:20]])
         verdict, reasons, tc = "not_reviewed", [], ""
-        if policy.needs_review(self.cfg, level, escalated) or edits:
-            verdict, reasons, tc = self.review(run_id, task, wt, base, author, test_notes=notes if edits else ())
+        if policy.needs_review(self.cfg, level, escalated) or edits or rejected_before:
+            verdict, reasons, tc, probe = self.review(run_id, task, wt, base, author,
+                                                      test_notes=notes if edits else ())
+            if verdict == "rejected" and retry:
+                return Rejection(reasons, probe)
         status = {"approved": "passed", "not_reviewed": "passed", "rejected": "failed"}.get(verdict, "needs_human")
         if edits and status == "passed" and test_changes_need_a_person(tc, bool(declared)):
             # The old expectation was dropped on someone's judgement, not because the requirement says so: a
@@ -706,7 +748,7 @@ class Engine:
                 if not ok:
                     out["check_output"] = msg[-2000:]
             edits = self.test_edits(wt, base_sha)
-            verdict, reasons, tc = self.review(review_id, task, wt, base_sha, author,
+            verdict, reasons, tc, _probe = self.review(review_id, task, wt, base_sha, author,
                                                test_notes=[f"edited existing test code: {e}" for e in edits[:20]])
             out.update(verdict=verdict, reasons=reasons, test_edits=edits[:20], test_changes=tc)
             return out

@@ -65,7 +65,10 @@ class EngineTest(unittest.TestCase):
         eng = Engine(cfg, st, mem=FakeMem())
         calls = []
 
+        self.prompts = []
+
         def fake_local(run_id, task, wt, model, prompt, n):
+            self.prompts.append(prompt)
             calls.append((model, "hint" in prompt.lower() or "senior reviewer" in prompt.lower()))
             local_behaviour(model, wt, len(calls))
             st.event("local_round", run_id, task.id, "opencode", model, 100, 10, 1.0, "exit:0", safe=True)
@@ -76,6 +79,9 @@ class EngineTest(unittest.TestCase):
                 calls.append(("advisor:" + agent, False))
                 return CloudResult(True, {"hint": "f must return exactly 2", "restart": False}, "", 1.0)
             calls.append(("review:" + agent, False))
+            if callable(review):        # a sequence of reviews: (verdict, reasons, probe) for the k-th review
+                verdict, reasons, probe = review(sum(c[0].startswith("review:") for c in calls))
+                return CloudResult(True, {"verdict": verdict, "reasons": reasons, "probe": probe}, "", 1.0)
             probe = "false" if review == "SUSPECT" else None
             return CloudResult(True, {"verdict": review, "reasons": ["ok"], "probe": probe}, "", 1.0)
 
@@ -210,7 +216,7 @@ class EngineTest(unittest.TestCase):
         try:
             st.add_run("r1", str(pf), str(repo))
             task = plan_mod.load(pf, repo).tasks[0]
-            verdict, _, _ = eng.review("r1", task, wt, eng.git(repo, "rev-parse", "HEAD"), "kat-coder:35b")
+            verdict, _, _, _ = eng.review("r1", task, wt, eng.git(repo, "rev-parse", "HEAD"), "kat-coder:35b")
         finally:
             cloud.ask_json = orig
         self.assertEqual(verdict, "approved")
@@ -347,6 +353,67 @@ class EngineTest(unittest.TestCase):
         res, calls, st, _ = self.run_with(beh, review="SUSPECT")
         self.assertEqual(res["t1"], "failed")
         self.assertEqual(st.tasks("r1")[0]["detail"]["review"], "rejected")
+
+    # A review rejection with a confirming probe goes back to the executor once. The first change below touches
+    # a risk path (so it is reviewed); the fix does not, and is low risk and not escalated.
+    NO_HELPER = "test ! -e auth_helper.py"
+
+    def test_confirmed_rejection_goes_back_to_the_executor_and_the_fix_is_reviewed(self):
+        def beh(model, wt, n):
+            (wt / "m.py").write_text("def f():\n    return 2\n")
+            if n == 1:
+                (wt / "auth_helper.py").write_text("BUG = 1\n")
+            else:
+                (wt / "auth_helper.py").unlink(missing_ok=True)
+
+        def review(k):
+            return ("SUSPECT", ["auth_helper.py leaks"], self.NO_HELPER) if k == 1 else ("APPROVE", ["ok"], None)
+        res, calls, st, _ = self.run_with(beh, review=review)
+        self.assertEqual(res["t1"], "passed")
+        primary = config.DEFAULTS["executor"]["primary"]
+        # The fix is low risk and not escalated, but a rejected task is always reviewed again.
+        self.assertEqual([c[0] for c in calls], [primary, "review:agy", primary, "review:agy"])
+        self.assertIn("auth_helper.py leaks", self.prompts[1])
+        self.assertIn(self.NO_HELPER, self.prompts[1])
+        self.assertEqual(st.tasks("r1")[0]["detail"]["review"], "approved")
+
+    def test_the_confirmed_probe_runs_again_before_a_new_review(self):
+        def beh(model, wt, n):
+            (wt / "m.py").write_text("def f():\n    return 2\n")
+            if n < 5:   # n counts every call: round 1, review, round 2 (no fix yet), advisor, round 3 (fix)
+                (wt / "auth_helper.py").write_text("BUG = 1\n")
+            else:
+                (wt / "auth_helper.py").unlink(missing_ok=True)
+
+        def review(k):
+            return ("SUSPECT", ["auth_helper.py leaks"], self.NO_HELPER) if k == 1 else ("APPROVE", ["ok"], None)
+        res, calls, st, _ = self.run_with(beh, review=review)
+        self.assertEqual(res["t1"], "passed")
+        primary = config.DEFAULTS["executor"]["primary"]
+        # Round 2 still fails the probe: no reviewer is asked; the probe output goes on to round 3.
+        self.assertEqual([c[0] for c in calls], [primary, "review:agy", primary, "advisor:claude", primary,
+                                                 "review:agy"])
+        self.assertIn("probe still fails", self.prompts[2])
+        self.assertEqual(sum(c[0].startswith("review:") for c in calls), 2)
+
+    def test_a_second_confirmed_rejection_fails_the_task(self):
+        def beh(model, wt, n):
+            (wt / "m.py").write_text("def f():\n    return 2\n")
+            if n == 1:
+                (wt / "auth_helper.py").write_text("BUG = 1\n")
+            else:
+                (wt / "auth_helper.py").unlink(missing_ok=True)
+                (wt / "crypto_x.py").write_text("BUG = 2\n")
+
+        def review(k):
+            return ("SUSPECT", [f"defect {k}"], self.NO_HELPER if k == 1 else "test ! -e crypto_x.py")
+        res, calls, st, _ = self.run_with(beh, review=review)
+        self.assertEqual(res["t1"], "failed")
+        self.assertEqual(sum(c[0].startswith("review:") for c in calls), 2)
+        self.assertEqual(sum(not c[0].startswith(("review:", "advisor:")) for c in calls), 2)
+        t = st.tasks("r1")[0]["detail"]
+        self.assertEqual(t["review"], "rejected")
+        self.assertIn("defect 2", " ".join(t["reasons"]))
 
     def test_acceptance_that_passes_on_base_is_refused(self):
         tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
