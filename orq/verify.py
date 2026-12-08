@@ -53,7 +53,8 @@ def acceptance(worktree: Path, tests_dir: Path, command: str, timeout: float = 6
       files are therefore copied with a new time."""
     with tempfile.TemporaryDirectory(prefix="orq-acc-") as t:
         copy = Path(t) / "ws"
-        shutil.copytree(worktree, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", ".agent-memory"))
+        shutil.copytree(worktree, copy, symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__", ".agent-memory"))
         shutil.copytree(tests_dir, copy, dirs_exist_ok=True, copy_function=shutil.copy)
         return _run_checks([command], copy, timeout, sandboxed, ro=(worktree,))
 
@@ -74,7 +75,7 @@ def probe(worktree: Path, command: str, timeout: float = 120, sandboxed: bool = 
     """Run a reviewer's probe on a copy of the worktree (the probe is model-written: never on the real tree)."""
     with tempfile.TemporaryDirectory(prefix="orq-probe-") as t:
         copy = Path(t) / "ws"
-        shutil.copytree(worktree, copy, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        shutil.copytree(worktree, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__"))
         return _run_checks([command], copy, timeout, sandboxed, ro=(worktree,))      # see acceptance()
 
 
@@ -84,7 +85,7 @@ def original_tests_pass(worktree: Path, base: str, files: list[str], commands: l
     still pass the tests as they were before the agent touched them."""
     with tempfile.TemporaryDirectory(prefix="orq-orig-") as t:
         copy = Path(t) / "ws"
-        shutil.copytree(worktree, copy, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        shutil.copytree(worktree, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__"))
         for f in files:
             old = subprocess.run(["git", "-C", str(worktree), "show", f"{base}:{f}"], capture_output=True)
             if old.returncode == 0:

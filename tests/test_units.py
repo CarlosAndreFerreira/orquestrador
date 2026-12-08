@@ -320,6 +320,15 @@ class VerifyTest(unittest.TestCase):
         self.assertTrue(verify.acceptance(self.repo, self.acc, self.cmd, sandboxed=sb).ok)
         self.assertFalse((self.repo / "tests/test_hidden_m.py").exists())
 
+    def test_copies_keep_dangling_symlinks(self):
+        # ruff ships fuzz/corpus symlinks to generated files: copytree without symlinks=True crashed the run
+        sb = sandbox.available()
+        (self.repo / "dangling").symlink_to("does/not/exist")
+        (self.repo / "m.py").write_text("def f():\n    return 2\n")
+        self.assertTrue(verify.acceptance(self.repo, self.acc, self.cmd, sandboxed=sb).ok)
+        self.assertTrue(verify.probe(self.repo, "test -L dangling", sandboxed=sb).ok)
+        self.assertTrue(verify.original_tests_pass(self.repo, "HEAD", [], ["test -L dangling"], sandboxed=sb).ok)
+
     def test_git_works_inside_the_sandbox_in_an_orq_clone(self):
         if not sandbox.available():
             self.skipTest("bwrap not installed")
