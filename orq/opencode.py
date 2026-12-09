@@ -121,7 +121,7 @@ def tree_hash(root: Path) -> str:
     for p in sorted(root.rglob("*")):
         rel = p.relative_to(root).as_posix()
         if p.is_file() and not rel.startswith((".git/", ".agent-memory/")) and "__pycache__" not in rel:
-            h.update(rel.encode())
+            h.update(os.fsencode(rel))      # file names need not be UTF-8 (coreutils tests make such files)
             try:
                 h.update(p.read_bytes())
             except OSError:

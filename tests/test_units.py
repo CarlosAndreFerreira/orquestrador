@@ -1,6 +1,7 @@
 """Unit tests. No GPU, no cloud: models and CLIs are replaced by fakes. Run: python3 -m unittest -v"""
 import copy
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -333,6 +334,12 @@ class VerifyTest(unittest.TestCase):
             verify.acceptance(self.repo, self.acc, self.cmd, sandboxed=True, network=True)
             verify.gate(self.repo, ["true"], sandboxed=True)
         self.assertEqual(seen, [True, False, True])
+
+    def test_tree_hash_accepts_non_utf8_file_names(self):
+        from orq.opencode import tree_hash
+        before = tree_hash(self.repo)
+        (self.repo / os.fsdecode(b"bad\xff")).write_text("x")
+        self.assertNotEqual(tree_hash(self.repo), before)
 
     def test_copies_keep_dangling_symlinks(self):
         # ruff ships fuzz/corpus symlinks to generated files: copytree without symlinks=True crashed the run
