@@ -227,4 +227,18 @@ razão da recusa.
 
 ## 11. Congelamento
 
-Por congelar.
+Congelado em 2026-12-10, antes de qualquer corrida e antes de existir um único veredicto. Os hashes SHA-256
+deste ficheiro (até esta secção), do código e dos dados de entrada estão em `data/FROZEN`, escritos pelo
+`code/freeze.py`; `python3 code/freeze.py --check` volta a verificá-los e sai com erro se alguma coisa mudou.
+Os hashes são tirados com CRLF convertido em LF, senão davam resultados diferentes conforme a máquina que fez
+o checkout, e um congelamento que só se verifica na máquina que o escreveu não vale nada.
+
+Congelam-se também os ficheiros do F5 de que este estudo depende, porque mudar um deles muda os números daqui:
+o `common.py` (constrói as worktrees e corre o júri), o `analyze.py` (as estatísticas vêm de lá por importação)
+e os dados de entrada `tasks.json` e `controls.jsonl`. O `freeze.py` compara o hash do `tasks.json` com o que
+está no `FROZEN` do F5 e diz se coincidem. Coincidem.
+
+O estudo corre com o orq `b738070` ou mais recente: antes desse commit, uma probe que esgotava o tempo contava
+como defeito confirmado (secção 5).
+
+A partir daqui, só emendas datadas no fim deste ficheiro.
