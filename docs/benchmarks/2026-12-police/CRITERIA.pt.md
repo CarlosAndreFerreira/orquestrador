@@ -1,0 +1,193 @@
+# F6: a polícia apanha um patch errado? Critérios registados antes de correr
+
+Rascunho de 2026-12-10. **Ainda não congelado**: só passa a valer depois de aprovado e de os hashes ficarem em
+`data/FROZEN`. Até lá, qualquer secção pode mudar.
+
+## 1. Pergunta
+
+O orq aceita uma tarefa quando as verificações determinísticas passam e, em certos casos, quando um revisor de
+outra família também aprova. O critério de aceitação da fase F5 do `PLANO.md` pede que a polícia seja medida:
+quantos patches errados aprova e quantos patches certos rejeita. **Nunca foi medida.**
+
+O F5 (`../2026-12-e2e`) não responde. Lá, as revisões não apanharam nenhum patch errado porque **nenhum patch
+errado foi revisto**: os 11 patches que o júri reprovou no braço A0 foram todos classificados como risco baixo e a
+política saltou a revisão. O relatório diz isso em três sítios. A correção dessa política já está feita
+(`review.require_without_acceptance`, commit `b08cad9`), e é justamente essa correção que não tem medida nenhuma
+por trás: passou a mandar patches ao revisor sem se saber se o revisor serve para alguma coisa.
+
+- **H1 (a pergunta principal):** a polícia rejeita um patch errado que compila e passa o gate.
+- **H2 (o custo):** a polícia rejeita patches certos a uma taxa que torna a revisão utilizável sem uma pessoa.
+- **H3 (a probe vale a pena):** a probe muda o resultado. O orq só rejeita um SUSPECT quando um comando que o
+  revisor escreve falha mesmo. Mede-se o veredicto cru e o veredicto depois da probe, separados.
+- **H4 (a família importa):** o agy e o Claude não apanham os mesmos defeitos.
+
+## 2. O que está debaixo de teste
+
+A polícia do orq, tal como corre hoje: `Engine.review` com o prompt real, o esquema real, a regra de família de
+`policy.reviewers` e a probe de `verify.probe`. Entra-se por `orq review`, que já existe e já aplica tudo isso a um
+ramo feito fora de uma corrida. **Nenhuma alteração ao motor para este estudo.**
+
+| Braço | Veredicto que conta | Revisor |
+|---|---|---|
+| P-agy-cru | APPROVE / SUSPECT, antes da probe | agy (Gemini via Antigravity) |
+| P-agy | o que o orq faz: SUSPECT só rejeita se a probe falhar | agy |
+| P-claude-cru | APPROVE / SUSPECT, antes da probe | Claude |
+| P-claude | o mesmo com a probe | Claude |
+
+Os quatro braços saem das **mesmas** chamadas: cada revisão dá um veredicto cru e, se for SUSPECT, uma probe. São
+duas chamadas por patch, não quatro.
+
+## 3. O corpo de patches
+
+Os patches do F5 **não existem**. O `data/results.jsonl` guarda o estado, o tempo, as voltas e o veredicto do júri,
+não o diff; o `data/orq_events.jsonl` guarda eventos, não prompts. Os 11 patches errados perderam-se com as
+worktrees. O corpo tem de ser construído de novo, e há duas maneiras honestas. O estudo faz as duas, por esta
+ordem.
+
+### Braço C1: defeitos semeados (determinístico, sem GPU)
+
+Da entrada congelada do F5 (`../2026-12-e2e/data/tasks.json`, 43 tarefas, hash em `FROZEN`). Usam-se as **43**,
+incluindo as 5 do piloto: elas foram postas de lado no F5 para não contaminarem a escolha dos braços, e aqui não
+há escolha nenhuma a contaminar. Repositórios: tokio 16, bat 8, ruff 7, nushell 5, coreutils 5, ripgrep 2.
+
+- **Patches certos (positivos):** o `patch` de referência de cada tarefa, o do mantenedor. É certo por construção e
+  já foi julgado nos controlos do F5: aplica-se à base e os testes escondidos passam.
+- **Patches errados (negativos):** o patch de referência estragado de duas maneiras, nesta ordem de preferência:
+  1. **Faltar um pedaço.** Aplicar o patch menos um hunk, nas tarefas com dois ou mais. É o erro mais comum de um
+     modelo: a correção plausível e incompleta.
+  2. **Mutação textual das linhas que o patch acrescenta**, quando o patch tem um só hunk: trocar um operador de
+     comparação, negar uma condição, trocar uma constante por outra do mesmo tipo, trocar os dois ramos de um `if`.
+
+  Cada candidato só entra no corpo se **compilar** e se os testes escondidos da tarefa o **apanharem**. O que não
+  compila não é um patch que o revisor veria: o gate apanhava-o antes. O que os testes escondidos não apanham é
+  equivalente, e não há verdade nenhuma a dizer sobre ele.
+
+Os patches de referência destas 43 tarefas, contados antes de qualquer corrida: **36 têm dois ou mais hunks**
+(vai por faltar um pedaço) e **7 têm um só** (vai por mutação textual). A mediana é de 12 linhas acrescentadas, o
+mínimo 1 e o máximo 158, por isso quase todos são patches pequenos, em que faltar um hunk é mesmo uma correção
+incompleta e não meia funcionalidade.
+
+Alvo: um negativo por tarefa onde se consiga, e no máximo dois. Tira-se o **último** hunk (regra fixa, sem
+escolher à mão), e se esse não sobreviver ao filtro, o penúltimo, e por aí. Nas de um só hunk, os operadores
+tentam-se pela ordem em que estão escritos em `code/patches.py`, na primeira linha acrescentada a que se apliquem.
+
+**Candidatos antes do filtro**, contados em 2026-12-10 e sem nenhuma revisão corrida: 36 tarefas com hunk a
+tirar, 6 com pelo menos um mutante textual, **1 sem candidato nenhum** (`tokio-rs__tokio-4898`: o patch
+acrescenta duas linhas que nenhum operador seguro altera). O corpo terá portanto **no máximo 42 negativos**, e
+menos depois do filtro de compilação e de deteção. O número final é o que der.
+
+**Divulgação, porque é a parte em que me podia enganar a mim próprio:** a lista de operadores de mutação foi
+fixada depois de eu olhar para as linhas que estes patches acrescentam, para não escrever operadores que nunca se
+aplicariam. Foi fixada **antes** de existir um único veredicto de revisor, e o que ela decide é a construção do
+corpo, não a análise. Fica aqui escrito para quem ler poder descontar isso.
+
+### Braço C2: patches reais do executor (precisa da máquina do benchmark)
+
+Correr de novo o braço A0 do F5 — gate `cargo build --all-targets`, sem testes escondidos — nas 38 tarefas medidas,
+e **guardar o diff final de cada tarefa** com o veredicto do júri. É a distribuição verdadeira: erros do qwen4, não
+defeitos semeados por mim. Dá a resposta à pergunta que interessa mesmo — a correção `require_without_acceptance`
+teria apanhado algum dos patches errados?
+
+Custo: o A0 do F5 levou 341 s de mediana por tarefa, ou seja cerca de 3 h 30 para as 38, mais as revisões. As
+tarefas e o júri são os mesmos; o `run_f5.py` já faz tudo menos guardar o diff.
+
+C2 é o braço que decide. C1 corre primeiro porque é barato e diz se vale a pena gastar a máquina no C2.
+
+## 4. A mesma informação para o revisor que numa corrida a sério
+
+O revisor recebe o que receberia numa corrida: o `problem_statement` da tarefa como objetivo, o diff, e o
+repositório só de leitura. **Não** recebe o patch de referência, **não** recebe os testes escondidos (não estão
+aplicados na árvore) e **não** sabe se o patch que está a ver é um positivo ou um negativo. A ordem das revisões é
+aleatória com semente escrita aqui antes: `20261210`.
+
+## 5. Métricas
+
+Por patch e por braço: veredicto cru, probe escrita (sim/não), probe falhou (sim/não), veredicto final, razões,
+tokens, segundos.
+
+Agregado, por braço:
+
+- **Patches errados aprovados** (o número perigoso): negativos com veredicto final `approved`, sobre o total de
+  negativos.
+- **Patches certos rejeitados** (o custo): positivos com veredicto final diferente de `approved`, sobre o total de
+  positivos.
+- **Contribuição da probe:** dos SUSPECT, quantos trouxeram uma probe, quantas probes falharam (confirmaram o
+  defeito) e quantas passaram (desmentiram o revisor). O interessante é o cruzamento com a verdade: uma probe que
+  falha num positivo é um falso alarme confirmado por uma corrida, o que seria mau de outra maneira.
+- **Concordância entre famílias:** em quantos patches o agy e o Claude dizem o mesmo, e se os desacordos vão todos
+  no mesmo sentido.
+
+## 6. Análise e regras de decisão (fixadas antes)
+
+- **Emparelhado:** os mesmos patches nos dois revisores. McNemar exato bilateral, α = 0,05, intervalo de Newcombe a
+  95% para as diferenças, como no F5.
+- **H1 confirma-se** se a polícia rejeitar mais de metade dos patches errados, com o limite inferior do intervalo de
+  95% acima de 0. Rejeitar menos de um quarto é a resposta contrária, e é publicável na mesma.
+- **H2 confirma-se** se rejeitar no máximo 10% dos patches certos. Acima de 25%, a revisão não é utilizável sem uma
+  pessoa, e a política `review.when = "always"` passa a ser má ideia.
+- **H3 confirma-se** se a probe mudar o veredicto final em pelo menos 10% dos SUSPECT.
+- **Um "não significativo" não quer dizer "iguais".** Com cerca de 40 negativos só se veem diferenças grandes.
+- **O que isto decide no código,** escrito antes para não ser decidido à medida do resultado:
+  - H1 confirmada e H2 confirmada → `review.acceptance = "block"` passa a ser o valor por omissão, e a política de
+    risco pode confiar mais no revisor.
+  - H1 não confirmada → a revisão fica onde está (segunda linha, nunca primeira) e o `require_without_acceptance`
+    deixa de se justificar como proteção: passa a aviso ao utilizador de que a tarefa só foi verificada pelo gate.
+  - H2 não confirmada → o número de falsos alarmes entra no README, para quem liga o `always` saber o que paga.
+
+## 7. Ameaças à validade (escritas antes, para não serem desculpas depois)
+
+- **Um defeito semeado não é um erro do qwen4.** O C1 mede a deteção de defeitos mecânicos num patch escrito por um
+  humano. Um modelo erra de outra maneira: reescreve mais código, muda testes, resolve o caso do enunciado e parte
+  outro. O C1 é um limite, não a resposta; o C2 é a resposta. Se os dois discordarem, vale o C2.
+- **Contaminação, e aqui é pior do que no F5.** Os repositórios são públicos e os patches de referência estão no
+  histórico do GitHub. O revisor pode ter visto a correção verdadeira no treino, e então reconhece o patch certo e
+  estranha o mutante por memória, não por raciocínio. Isto **infla** a deteção nos dois sentidos. Mitigação: os
+  números saem também por repositório e por data da tarefa, e a comparação que interessa (C2) usa patches que
+  nenhum modelo pode ter visto.
+- **Os positivos são fáceis de mais.** Um patch de mantenedor é limpo, mínimo e idiomático. O revisor tem menos
+  razões para desconfiar dele do que de um diff de 200 linhas de um modelo. A taxa de falsos alarmes do C1 é
+  portanto um **mínimo**, e a do C2 é a que conta.
+- **Um só patch por tarefa, uma só revisão por par.** Os LLM não são determinísticos ("Identical Runs, Different
+  Results", arXiv 2609.33812). Se o orçamento chegar, segunda revisão dos mesmos patches noutro dia, para medir a
+  variação da própria polícia.
+- **Quem escreve o estudo escreveu a polícia.** Por isso estes critérios ficam congelados antes, com hashes, como no
+  F5.
+- **A probe corre na máquina.** Um comando que o revisor escreve é executado em sandbox. Não é uma ameaça à validade
+  mas é à máquina, e já está tratado no orq.
+
+## 8. Orçamento
+
+Cada patch leva uma chamada de revisão por família, mais uma probe quando o veredicto é SUSPECT. Com 43 positivos
+e até 42 negativos, são ~85 chamadas por família, ~170 no total. Os limites por omissão são 20 por dia ao
+Claude e 30 ao agy, portanto o estudo são **quatro a cinco dias** com os limites como estão, ou dois dias se forem
+levantados só para o estudo (fica registado na linha do run qual foi o limite). Os tokens contam-se por chamada e
+ficam no `data/`; os preços de tabela escrevem-se **aqui** antes do primeiro run, que foi o que faltou ao F5.
+
+## 9. Execução
+
+Na máquina do benchmark (CachyOS, a mesma do F5: as probes e o gate precisam do toolchain Rust de cada tarefa e do
+bubblewrap). As tarefas, as versões de Rust e o júri são os do F5, reaproveitados sem alteração.
+
+```
+code/patches.py           # ler um diff e partir uma linha; sem dependências da máquina, lê-se e verifica-se à parte
+code/build_corpus.py      # C1: constrói e filtra os patches, escreve data/corpus.jsonl   [escrito]
+code/run_police.py        # corre orq review sobre cada patch, escreve data/verdicts.jsonl  [por escrever]
+code/analyze.py           # data/summary.json                                               [por escrever]
+```
+
+O `build_corpus.py` reaproveita o `common.py` do F5 sem o alterar: as mesmas worktrees base, os mesmos toolchains
+por tarefa, o mesmo sandbox e o mesmo júri. O gate é o do braço A0, `cargo build --all-targets`. É retomável: uma
+tarefa já escrita no `corpus.jsonl` é saltada, e **todas as tentativas ficam escritas**, aceites ou não, com a
+razão da recusa.
+
+## 10. Fora deste estudo
+
+- Medir a escada (o resto da fase F5 do `PLANO.md`). Outro estudo.
+- Medir o revisor dos testes escondidos (`review.acceptance`, commit `e0caea0`). Precisa de testes escondidos
+  errados de propósito, que é outro corpo de dados e outro protocolo.
+- Mudar o prompt do revisor para melhorar o resultado. Se o resultado for mau, a medida fica como está e a melhoria
+  mede-se depois, contra este número.
+
+## 11. Congelamento
+
+Por congelar.
