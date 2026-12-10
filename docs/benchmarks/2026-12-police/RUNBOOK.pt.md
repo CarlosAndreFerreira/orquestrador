@@ -1,0 +1,120 @@
+# F6: como correr, na máquina do benchmark
+
+Guião de execução. **Não faz parte do protocolo congelado** e não está em `data/FROZEN`: não decide nada, só diz
+por que ordem se carrega nos botões. Se alguma coisa aqui contradisser o `CRITERIA.pt.md`, vale o `CRITERIA.pt.md`.
+
+Tudo corre na máquina do benchmark (CachyOS, a do F5), em `~/AI_PROJECTS/orquestrador`, com o `cwd` em
+`docs/benchmarks/2026-12-police`.
+
+## 0. Antes de começar (uma vez)
+
+```
+cd ~/AI_PROJECTS/orquestrador && git pull
+git merge-base --is-ancestor b738070 HEAD && echo "orq >= b738070: ok"
+python3 -m unittest discover -s tests
+cd docs/benchmarks/2026-12-police && python3 code/freeze.py --check
+```
+
+O `freeze.py --check` tem de dizer `every frozen file matches` **e** `tasks.json still matches F5: yes`. Se não
+disser, pára: alguma coisa que o estudo diz medir mudou debaixo dele, e os números deixariam de ser comparáveis
+com o F5.
+
+Os artefactos do F5 têm de estar lá, porque o `common.py` lê-os directamente:
+
+```
+ls ~/AI_PROJECTS/orq-runs/f5-e2e/base | wc -l       # 43 repositórios base, ramo f5/base
+ls ~/AI_PROJECTS/orq-runs/f5-e2e/targets | wc -l    # 43 pastas de build quentes
+```
+
+Se as pastas `targets` tiverem desaparecido, o `copy_target` não falha: cria uma pasta vazia e tudo compila a
+frio. Isso não invalida o C1 (o gate tem 1800 s), mas **faz as probes expirarem pela razão errada** — é
+exactamente a ameaça da secção 7. Nesse caso corre primeiro o `code/controls.py` do F5, que as volta a deixar
+quentes. Se faltarem as `base`, corre antes o `code/prep.py` do F5.
+
+## 1. Verificar a análise (grátis, sem GPU, sem rede)
+
+```
+python3 code/check_analyze.py
+```
+
+Corre primeiro porque é a única parte que se pode verificar **sem gastar nada** e porque é onde um estudo se
+engana sem ninguém dar por isso: as corridas correm bem, os números parecem bem, e uma definição está trocada.
+
+## 2. Fixar o `review.probe_timeout` (fazer antes do primeiro veredicto)
+
+O valor por omissão é **120 s** (`orq/config.py`), que é precisamente o número de que a secção 7 desconfia: num
+repositório Rust grande, construir o binário de teste pode levar mais do que isso mesmo com a pasta de build
+quente. Uma probe que expira não diz nada sobre o patch, e se mais de um quinto expirar o H3 fica por responder
+e o estudo tem de correr outra vez — com o orçamento de chamadas todo gasto.
+
+Mede antes, numa das tarefas mais pesadas (tokio), com a pasta de build quente, e põe o valor no
+`~/.config/orq/orq.toml`:
+
+```
+[review]
+probe_timeout = <o que mediste, com folga>
+```
+
+Escreve no fim do `CRITERIA.pt.md`, como emenda datada, qual foi o valor e em que medição se baseou. Isto pode
+fazer-se sem partir o congelamento: o `freeze.py` só hasheia o ficheiro **até** à linha `## 11. Congelamento`.
+
+## 3. C1: construir o corpo de patches (sem revisor nenhum)
+
+```
+python3 code/build_corpus.py
+```
+
+Compila e julga cada candidato; não chama nenhum modelo, por isso não gasta orçamento. É retomável — uma tarefa
+já escrita em `data/corpus.jsonl` é saltada — e escreve **todas** as tentativas, aceites ou não, com a razão da
+recusa. Conta com horas: são até 42 candidatos, cada um com um `cargo build --all-targets` e uma corrida dos
+testes escondidos.
+
+No fim:
+
+```
+grep -c '"label": "right"' data/corpus.jsonl                  # positivos
+grep '"label": "wrong"' data/corpus.jsonl | grep -c '"accepted": true'   # negativos aceites
+```
+
+Esperado: 43 positivos e **no máximo 42** negativos (`MAX_NEGATIVES = 1`, um por tarefa). Menos é normal — o
+filtro de compilação e de deteção corta. O número final é o que der; não se escolhe.
+
+## 4. As revisões
+
+```
+python3 code/run_police.py --dry-run          # quantas chamadas, sem enviar nada
+python3 code/run_police.py
+```
+
+Com os limites por omissão (20/dia ao Claude, 30/dia ao agy) são quatro a cinco dias. O script é retomável e
+pára **a família** assim que um revisor não responde (orçamento gasto, agente em baixo), em vez de encher os
+dados com linhas que parecem aprovações. É por isso que se pode correr todos os dias sem pensar.
+
+A secção 8 diz que fica registado qual foi o limite, mas o `run_police.py` não escreve isso em lado nenhum (ver
+"lacunas", em baixo). Escreve-o à mão em `data/RUN_NOTES.md` no dia em que correres, junto com o
+`probe_timeout` em vigor.
+
+## 5. Análise
+
+```
+python3 code/analyze.py
+```
+
+Escreve `data/summary.json`. As regras de decisão já estão lá dentro; não se discutem depois de ver o resultado.
+
+## 6. C2 (só depois de o C1 dizer que vale a pena)
+
+Correr outra vez o braço A0 do F5 nas 38 tarefas medidas, **guardando o diff final** de cada uma com o veredicto
+do júri, e passar esses patches pela mesma polícia. Cerca de 3 h 30 só para as corridas, mais as revisões. É o
+braço que decide: se o C1 e o C2 discordarem, vale o C2.
+
+## Lacunas conhecidas, antes de correr
+
+1. **Os preços não estão escritos.** A secção 8 diz que os preços de tabela se escrevem no `CRITERIA.pt.md`
+   antes do primeiro run — "que foi o que faltou ao F5" — e não estão lá. Por regra do próprio estudo, isto
+   tranca o passo 4. Emenda datada no fim do ficheiro, com o preço por milhão de tokens de cada modelo, ou a
+   dizer explicitamente que a chamada é de subscrição e não tem preço por token.
+2. **O limite do dia não é registado.** A secção 8 promete-o, o `run_police.py` não o escreve. Corrigir o
+   script partia o hash congelado por uma linha de metadados; anotar à mão em `data/RUN_NOTES.md` custa menos e
+   mente menos.
+3. **O `probe_timeout` por omissão é o valor suspeito.** Ver o passo 2.
