@@ -188,6 +188,12 @@ O `doctor` verifica as ferramentas, os modelos configurados no Ollama, o sandbox
    As verificações correm sem rede. Se os testes escondidos precisarem dela (por exemplo, ligam a um servidor
    público), acrescenta `"network": true` ao `acceptance` da tarefa. Só a verificação de aceitação tem rede; o
    executor e o gate nunca têm.
+
+   Em `files`, indica onde está o trabalho num ficheiro longo: `"crates/app/src/lib.rs::build_menu"` (uma
+   função) ou `"crates/app/src/lib.rs:1200-1260"` (linhas). O `orq run` avisa quando uma tarefa indica um
+   ficheiro com mais de `plan.max_file_lines` (2000) linhas sem âncora. Nas tarefas reais, as falhas
+   concentraram-se em tarefas que indicavam ficheiros com mais de 3000 linhas, onde o executor podia gastar
+   voltas inteiras a ler.
 2. **Corre o plano:**
 
    ```bash
