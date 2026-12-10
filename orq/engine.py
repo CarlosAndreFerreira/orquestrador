@@ -447,7 +447,8 @@ class Engine:
         r = cloud.execute(step.agent, prompt, step.model, wt, sandboxed=self.sandboxed,
                           supervisor=self.cfg["supervisor"])
         self.state.event("cloud_round", run_id, task.id, step.agent, step.model, r.tokens_in, r.tokens_out,
-                         r.seconds, "ok" if r.ok else r.error, status=r.status, calls=r.calls, safe=r.safe)
+                         r.seconds, "ok" if r.ok else r.error, status=r.status, calls=r.calls, safe=r.safe,
+                         cache_read=r.cache_read, log=r.log)
         return ("ok" if r.ok else r.error), r.safe
 
     def advise(self, run_id: str, task: Task, wt: Path, step: policy.Step, base: str, last: str,
@@ -489,6 +490,7 @@ class Engine:
                                sandboxed=self.sandboxed, effort=effort)
             self.state.event("advisor", run_id, task.id, agent, model, r.tokens_in, r.tokens_out, r.seconds,
                              "ok" if r.ok and r.data else "error", error=r.error[:300], effort=effort,
+                             cache_read=r.cache_read,
                              hint=str((r.data or {}).get("hint", ""))[:600], cause=(r.data or {}).get("cause", ""),
                              blocked=bool(blocked))
             if r.ok and r.data:
@@ -513,7 +515,7 @@ class Engine:
             model = self.cfg["review"].get("models", {}).get(who, "")
             r = cloud.ask_json(who, prompt, schema, model, cwd, read_only_tools=True, sandboxed=self.sandboxed)
             self.state.event(kind, run_id, task_id, who, model, r.tokens_in, r.tokens_out, r.seconds,
-                             (r.data or {}).get("verdict", "error"), error=r.error[:300])
+                             (r.data or {}).get("verdict", "error"), error=r.error[:300], cache_read=r.cache_read)
             if r.ok and r.data:
                 return who, r.data, notes
             notes.append(f"reviewer {who} gave no verdict: {r.error[:200]}")

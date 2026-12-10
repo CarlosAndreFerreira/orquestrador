@@ -103,6 +103,25 @@ class SupervisedRunTest(unittest.TestCase):
         self.assertEqual(r.status, "timeout")
 
 
+def _assistant(mid: str, cache_read: int, out: int) -> str:
+    return json.dumps({"type": "assistant", "message": {"id": mid, "usage": {
+        "input_tokens": 2, "cache_read_input_tokens": cache_read, "cache_creation_input_tokens": 10,
+        "output_tokens": out}}})
+
+
+class UsageFromLogTest(unittest.TestCase):
+    def test_each_message_counts_once(self):
+        log = Path(tempfile.mkdtemp(prefix="orq-u-")) / "t.claude-1.ndjson"
+        # one message per content block: the same id twice must count once
+        log.write_text("\n".join([_assistant("m1", 100, 5), _assistant("m1", 100, 5), "not json",
+                                  _assistant("m2", 300, 7), json.dumps({"type": "user"})]))
+        self.assertEqual(stream.usage_from_log(log), {"input_tokens": 4, "cache_read_input_tokens": 400,
+                                                      "cache_creation_input_tokens": 20, "output_tokens": 12})
+
+    def test_missing_log_is_zero(self):
+        self.assertEqual(sum(stream.usage_from_log(Path("/nonexistent/x.ndjson")).values()), 0)
+
+
 class CloudExecuteTest(unittest.TestCase):
     def test_execute_uses_stream_json_and_reports_a_stop(self):
         tmp = Path(tempfile.mkdtemp(prefix="orq-c-"))
@@ -129,6 +148,24 @@ class CloudExecuteTest(unittest.TestCase):
         self.assertEqual(seen["stall_s"], 99)
         self.assertEqual(seen["log"].parent, tmp)          # the raw log sits next to the clone, not inside it
         self.assertFalse(a.ok)
+
+    def test_a_stopped_run_still_counts_its_tokens(self):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-c-"))
+        wt = tmp / "wt"
+        wt.mkdir()
+        orig = stream.run_supervised
+
+        def fake(cmd, cwd, workspace, log, timeout, det, stall_s=600, env=None, poll_s=10):
+            log.write_text(_assistant("m1", 1000, 30) + "\n")       # no final summary: it was stopped
+            return stream.StreamRun(status="timeout", seconds=5.0, quiet=True)
+        stream.run_supervised = fake
+        try:
+            r = cloud.execute("claude", "p", "sonnet", wt, sandboxed=False, supervisor={})
+        finally:
+            stream.run_supervised = orig
+        self.assertFalse(r.ok)
+        self.assertEqual((r.tokens_in, r.tokens_out, r.cache_read), (1012, 30, 1000))
+        self.assertTrue(r.log.endswith(".ndjson"))
 
 
 if __name__ == "__main__":

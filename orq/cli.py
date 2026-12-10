@@ -150,8 +150,26 @@ def abort(cfg: dict, run_id: str) -> dict:
     unfinished = [t["task_id"] for t in st.tasks(run_id) if t["status"] in ("running", "pending")]
     for task_id in unfinished:
         st.set_task(run_id, task_id, "aborted", reason="run aborted with orq abort")
+    recovered = record_stopped_cloud_rounds(st, run_id, Path(cfg["paths"]["state"]) / "runs" / run_id)
     return {"run": run_id, "worker_stopped": stopped_worker, "server_processes_killed": len(killed),
-            "tasks_aborted": unfinished}
+            "tasks_aborted": unfinished, "cloud_rounds_recovered": recovered}
+
+
+def record_stopped_cloud_rounds(st, run_id: str, run_dir: Path) -> int:
+    """A cloud round killed with the worker never got its event, but its tokens were spent. Log one
+    `cloud_round` event (outcome "aborted") for each stream log of the run that no event names."""
+    from orq import cloud, stream
+    named = {json.loads(e["detail"] or "{}").get("log") for e in st.events(run_id) if e["kind"] == "cloud_round"}
+    n = 0
+    for log in sorted(run_dir.rglob("*.ndjson")):
+        task_id, sep, rest = log.name.partition(".claude-")
+        if not sep or str(log) in named:
+            continue                       # agy logs carry no usage until their summary: nothing to count
+        tin, tout, cached = cloud._tokens(stream.usage_from_log(log))
+        st.event("cloud_round", run_id, task_id, "claude", None, tin, tout, 0, "aborted",
+                 cache_read=cached, log=str(log))
+        n += 1
+    return n
 
 
 def review_cmd(cfg: dict, repo: str, head: str, author: str, base: str | None, plan_path: str | None,
@@ -291,8 +309,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "stats":
         from orq import stats
         st = _state(cfg)
-        print(json.dumps(stats.summarize(stats.rounds(st.all_events(stats.KINDS)),
-                                         st.all_tasks()), indent=1))
+        out = stats.summarize(stats.rounds(st.all_events(stats.KINDS)), st.all_tasks())
+        out["cloud_tokens"] = stats.cloud_tokens(st.all_events(stats.CLOUD_KINDS), st.all_tasks())
+        print(json.dumps(out, indent=1))
     elif args.cmd == "doctor":
         res = doctor(cfg)
         print(json.dumps(res, indent=1))

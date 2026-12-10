@@ -190,6 +190,29 @@ class AbortTest(unittest.TestCase):
         self.assertEqual(tasks["busy"]["detail"]["worktree"], "/wt")
         self.assertEqual(st.run("r1")["status"], "aborted")
 
+    def test_abort_logs_the_cloud_round_it_killed(self):
+        from orq import cli
+        from orq.state import State
+        cfg = copy.deepcopy(CFG)
+        cfg["paths"]["state"] = tempfile.mkdtemp(prefix="orq-abort-")
+        st = State(Path(cfg["paths"]["state"]) / "orq.db")
+        st.add_run("r1", "plan.json", "/repo")
+        st.set_task("r1", "busy", "running")
+        wts = Path(cfg["paths"]["state"]) / "runs" / "r1" / "worktrees"
+        wts.mkdir(parents=True)
+        msg = {"type": "assistant", "message": {"id": "m1", "usage": {
+            "input_tokens": 1, "cache_read_input_tokens": 600, "cache_creation_input_tokens": 50,
+            "output_tokens": 9}}}
+        (wts / "busy.claude-213551.ndjson").write_text(json.dumps(msg) + "\n")
+        logged = wts / "busy.claude-200000.ndjson"           # a round that finished: it has its event already
+        logged.write_text(json.dumps(msg) + "\n")
+        st.event("cloud_round", "r1", "busy", "claude", "sonnet", 651, 9, 1, "ok", log=str(logged))
+        out = cli.abort(cfg, "r1")
+        self.assertEqual(out["cloud_rounds_recovered"], 1)
+        ev = [e for e in st.events("r1") if e["kind"] == "cloud_round" and e["outcome"] == "aborted"]
+        self.assertEqual([(e["task_id"], e["tokens_in"], e["tokens_out"]) for e in ev], [("busy", 651, 9)])
+        self.assertEqual(cli.abort(cfg, "r1")["cloud_rounds_recovered"], 0)    # a second abort adds nothing
+
 
 class FakeOllama:
     def __init__(self, loaded, files):
@@ -715,6 +738,23 @@ if __name__ == "__main__":
 
 
 class StatsTest(unittest.TestCase):
+    def test_cloud_tokens_split_fresh_input_and_count_per_passed_task(self):
+        from orq import stats
+        def ev(run, task, agent, tin, tout, outcome="ok", **d):
+            return {"run_id": run, "task_id": task, "kind": "advisor", "agent": agent, "model": None,
+                    "tokens_in": tin, "tokens_out": tout, "seconds": 1, "outcome": outcome, "detail": json.dumps(d)}
+        events = [ev("r", "a", "claude", 1000, 10, cache_read=800), ev("r", "b", "claude", 500, 5),
+                  ev("r", "b", "claude", 0, 0, outcome="skipped:budget"), ev("r", "a", "agy", 300, 30)]
+        tasks = [{"run_id": "r", "task_id": "a", "status": "passed"},
+                 {"run_id": "r", "task_id": "b", "status": "failed"}]
+        c = stats.cloud_tokens(events, tasks)
+        self.assertEqual(c["claude"]["calls"], 2)                     # the budget skip made no call
+        self.assertEqual((c["claude"]["tokens_in"], c["claude"]["fresh_in"]), (1500, 200))
+        self.assertEqual(c["claude"]["events_without_split"], 1)
+        self.assertEqual(c["claude"]["per_passed_task"], {"tasks": 1, "tokens_in": 1000, "tokens_out": 10})
+        self.assertEqual(c["agy"]["per_passed_task"]["tokens_out"], 30)
+        self.assertEqual(c["claude"]["all_per_passed_task"], {"tokens_in": 1500, "tokens_out": 15})
+
     def ev(self, kind, task, model=None, outcome=None, **detail):
         return {"ts": 0, "run_id": "r", "task_id": task, "kind": kind, "agent": None, "model": model,
                 "seconds": detail.pop("secs", 0), "outcome": outcome, "detail": json.dumps(detail)}
