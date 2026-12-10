@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: >-
+  If you use this software, its benchmarks or its method in your own work,
+  please cite it. The MIT licence already requires the copyright notice to
+  travel with any copy; a citation and a link are what make the measurements
+  traceable to the protocol they came from.
+title: "orq: a local-first coding orchestrator with hidden acceptance tests and cross-family review"
+abstract: >-
+  orq plans work, runs it on local Ollama executors in a per-task clone,
+  verifies it with deterministic checks and hidden acceptance tests kept
+  outside the repository, and sends what it cannot verify to a reviewer of a
+  different model family, whose doubt only rejects when an executable probe
+  confirms it. The repository also holds pre-registered benchmarks, with their
+  criteria, code and input hashes frozen before each run.
+type: software
+authors:
+  - family-names: Ferreira
+    given-names: Carlos André
+repository-code: "https://github.com/CarlosAndreFerreira/orquestrador"
+license: MIT
+keywords:
+  - coding agents
+  - large language models
+  - code review
+  - benchmark
+  - pre-registration

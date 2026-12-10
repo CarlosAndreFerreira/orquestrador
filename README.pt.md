@@ -299,6 +299,17 @@ Copia `orq.example.toml` para `~/.config/orq/orq.toml`. Tudo o que decide quem �
 dados nesse ficheiro: a escada, as regras de revisão, os orçamentos, os limites de memória, os limites do
 supervisor e as skills.
 
+## Licença
+
+MIT, no ficheiro `LICENSE`. Podes usar, copiar, alterar e redistribuir isto, inclusive comercialmente; o que
+a licença pede em troca é que o aviso de copyright viaje com qualquer cópia ou parte substancial dela, e não
+dá garantia nenhuma.
+
+Se copiares partes, ou usares os benchmarks ou o método, cita também o projeto e põe o link: o `CITATION.cff`
+tem os dados, e o GitHub transforma-o num botão "Cite this repository". A licença cobre o código; a citação é
+o que permite seguir um número até ao protocolo que o produziu, que é a razão de esses protocolos serem
+congelados antes de cada corrida.
+
 ## Estado
 
 | Parte | Estado |

@@ -13,7 +13,8 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY, plan TEXT NOT NULL, repo TEXT NOT NULL, status TEXT NOT NULL,
-  pid INTEGER, pgid INTEGER, servers TEXT DEFAULT '[]', started REAL, ended REAL, report TEXT
+  pid INTEGER, pgid INTEGER, servers TEXT DEFAULT '[]', started REAL, ended REAL, report TEXT,
+  error TEXT
 );
 CREATE TABLE IF NOT EXISTS tasks (
   run_id TEXT NOT NULL, task_id TEXT NOT NULL, status TEXT NOT NULL, author TEXT, branch TEXT,
@@ -44,6 +45,17 @@ class State:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        self._add_columns()
+
+    @_locked
+    def _add_columns(self) -> None:
+        """A database made before a column existed keeps its old shape: CREATE TABLE IF NOT EXISTS adds
+        nothing to a table that is already there. Each missing column is added once, so an older
+        ~/.orq/orq.db keeps every run it has instead of being thrown away."""
+        have = {r["name"] for r in self.db.execute("PRAGMA table_info(runs)")}
+        for name, decl in (("error", "TEXT"),):
+            if name not in have:
+                self.db.execute(f"ALTER TABLE runs ADD COLUMN {name} {decl}")
 
     # runs
     @_locked
