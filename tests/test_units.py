@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from orq import config, mcp, plan, policy, proc, sandbox, verify
+from orq import cloud, config, mcp, plan, policy, proc, sandbox, verify
 from orq.opencode import LoopDetector, tool_calls
 from orq.resources import GIB, MemoryManager
 
@@ -79,6 +79,14 @@ class PolicyTest(unittest.TestCase):
         always = copy.deepcopy(CFG)
         always["review"]["when"] = "always"
         self.assertTrue(policy.needs_review(always, "low", False, has_acceptance=True))
+
+    def test_a_missing_tool_does_not_raise(self):
+        # claude and agy are optional (doctor, README). Before, Popen's FileNotFoundError came out of
+        # cloud.ask_json and ended the task; now the agent is marked down and the next one is asked.
+        r = proc.run(["orq-no-such-tool-39f1", "--help"], timeout=5)
+        self.assertFalse(r.ok)
+        self.assertIn("cannot run orq-no-such-tool-39f1", r.output)
+        self.assertTrue(cloud.unavailable(r.output))
 
     def test_tampering_rules(self):
         self.assertEqual(policy.tampered(CFG, [("A", "tests/test_new.py"), ("M", "src/x.py")]), [])

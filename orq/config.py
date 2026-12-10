@@ -63,6 +63,12 @@ DEFAULTS: dict = {
         # is then the only check, and a weak gate passes wrong code silently (F5, 2026-12-09: 11 of 38 wrong
         # patches, every one rated low risk, none reviewed). false keeps the earlier behaviour.
         "require_without_acceptance": True,
+        # The second control on the hidden tests (PLANO.md 3.2): a model of another family than the local
+        # executor reads them against the requirement before the first round. "warn" records the verdict in the
+        # task and the report and runs anyway; "block" stops an INVALID task as needs_human before it spends a
+        # round; "never" does not ask. Default "warn": the verdict is unproven, so it informs a person instead
+        # of deciding. It sends the hidden tests to that reviewer's provider (see Security in the README).
+        "acceptance": "warn",           # warn | block | never
         "models": {"agy": "gemini-4-neon-medium", "claude": "opus"},   # stage 1 reviewer model per agent
         "max_lines": 300,                # more changed lines than this = high risk
         "retry_rejected": 1,             # a rejection confirmed by its probe goes back to the executor this often
@@ -151,6 +157,8 @@ def validate(cfg: dict) -> None:
         _check_effort(f)
     if cfg["review"]["when"] not in ("always", "high_risk", "never"):
         raise ValueError("review.when must be always, high_risk or never")
+    if cfg["review"].get("acceptance", "warn") not in ("warn", "block", "never"):
+        raise ValueError("review.acceptance must be warn, block or never")
     if cfg["memory"]["max_parallel"] < 1:
         raise ValueError("memory.max_parallel must be 1 or more")
     if cfg["parallel"]["tasks"] < 1:

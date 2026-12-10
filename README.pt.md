@@ -63,6 +63,16 @@ plan.json ──▶ orq (máquina de estados, SQLite)
   - Um modelo que outra tarefa em curso está a usar nunca é descarregado para dar lugar a outro.
   - Uma tarefa que rebenta impede que comecem tarefas novas; as que já correm terminam. O relatório lista as
     tarefas pela ordem do plano.
+- **Quem verifica os testes escondidos.** São a única fonte de verdade que o orq tem, por isso há dois
+  controlos entre um teste errado e um resultado errado. O primeiro é uma corrida: têm de falhar no commit
+  base, ou a tarefa acaba em `invalid_acceptance` antes de qualquer volta. O segundo (`review.acceptance`) é um
+  revisor de outra família que não a do executor local, que os lê contra o requisito antes da primeira volta e
+  responde VALID ou INVALID. Só lhe pedimos contradições, impossibilidades ou um teste que não verifica nada;
+  falta de cobertura não é defeito ali, porque um modelo a quem se pede para melhorar testes assinala os certos.
+  - `warn` (por omissão): o veredicto fica na tarefa e no relatório, e a corrida continua. O veredicto não está
+    provado, por isso informa uma pessoa em vez de decidir.
+  - `block`: uma tarefa INVALID acaba em `needs_human` antes de gastar uma volta.
+  - `never`: não se pergunta a ninguém, e nada dos testes escondidos sai da máquina.
 - **O que o executor recebe quando os testes escondidos falham:** só os nomes dos testes que falharam, nunca
   as asserções nem os valores esperados.
   - Lê a saída do unittest, do pytest e do `cargo test`.
@@ -134,6 +144,7 @@ plan.json ──▶ orq (máquina de estados, SQLite)
 
   | Situação | Quem | Porquê |
   |---|---|---|
+  | Antes da primeira volta, com testes escondidos | revisor de outra família: agy, ou o Claude | Um teste de aceitação errado é tão mau como código errado, e mais ninguém o lê (`review.acceptance`) |
   | Primeiras tentativas | local primário (2 voltas) | Grátis e privado |
   | Continua a falhar | **advisor**: o Claude Opus com effort `high`, só de leitura, recebe o diff e os erros (e pode ler o repositório) e devolve até 8 linhas. Se falhar (quota, sem resposta): o Gemini 4 Neon (High) através do Antigravity e depois o primeiro modelo de `openrouter.preference` que o OpenRouter tiver (DeepSeek V4 Pro, Kimi K3.1 Pro, GLM-5.4) | Uma forma barata de desbloquear o modelo antes de escalar |
   | Depois da dica | local primário (1 volta, com a dica) | Aproveita a dica |
@@ -153,7 +164,8 @@ plan.json ──▶ orq (máquina de estados, SQLite)
 ## Instalar
 
 Requisitos: Python ≥ 3.11 (só a biblioteca padrão), git, Pi (`@earendil-works/pi-coding-agent`, por omissão) ou OpenCode ≥ 2.4, Ollama e bubblewrap (`bwrap`).
-Opcional: Claude Code (`claude`) e o CLI do Antigravity (`agy`), para os passos de advisor, cloud e revisão.
+Opcional: Claude Code (`claude`) e o CLI do Antigravity (`agy`), para os passos de advisor, cloud e revisão. Se
+faltar um, esse passo é saltado com uma nota e pergunta-se ao agente seguinte; nunca termina a corrida.
 
 ```bash
 cd ~/AI_PROJECTS/orquestrador
@@ -231,6 +243,9 @@ execução é um processo independente, por isso continua quando a sessão do Cl
   - as verificações e as sondas correm **sem rede**.
   - O agente não consegue ler outros projetos, o `~/.ssh` nem os testes escondidos (testado em
     `f0/test_sandbox.py`).
+- **Os testes escondidos saem da máquina** quando `review.acceptance` é `warn` ou `block`: verificá-los é
+  enviá-los, com a tarefa e os critérios, para o fornecedor do revisor (Anthropic ou Google). O sandbox
+  esconde-os do executor, não do revisor. Põe `never` para os manter nesta máquina.
 - **O OpenRouter** (o último advisor) é pago por token e envia a tarefa, o diff e os erros para o
   OpenRouter e para o fornecedor do modelo. Tem um limite diário próprio (`openrouter_calls_per_day`). A
   chave vem de `OPENROUTER_API_KEY` ou de `~/.config/orq/openrouter.key` (só com permissões 0600) e nunca

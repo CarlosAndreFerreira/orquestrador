@@ -56,7 +56,9 @@ class Harness:
         self.st = State(self.tmp / "state" / "orq.db")
         self.eng = Engine(self.cfg, self.st, mem=FakeMem())
         self.rounds, self.prompts, self.advisor_prompts, self.reviews = [], [], [], []
+        self.acceptance_reviews = []
         self.cause, self.verdict, self.test_changes = "code", "APPROVE", None
+        self.acceptance_verdict, self.acceptance_reasons = "VALID", []
 
     def run(self, local, cloud_round=None):
         def fake_local(run_id, task, wt, model, prompt, n):
@@ -73,6 +75,10 @@ class Harness:
             return CloudResult(True, None, "", 1.0, safe=True)
 
         def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.ACCEPTANCE_SCHEMA:
+                self.acceptance_reviews.append((agent, prompt))
+                return CloudResult(True, {"verdict": self.acceptance_verdict,
+                                          "reasons": self.acceptance_reasons}, "", 1.0)
             if schema is cloud.HINT_SCHEMA:
                 self.advisor_prompts.append(prompt)
                 return CloudResult(True, {"hint": "look again", "restart": False, "cause": self.cause}, "", 1.0)
@@ -265,6 +271,66 @@ class ReviewWithoutAcceptanceTest(unittest.TestCase):
         status, t = h.run(lambda wt, n: write(wt, {"m.py": FIXED}))
         self.assertEqual(status, "passed")
         self.assertEqual((len(h.reviews), t["detail"]["review"]), (0, "not_reviewed"))
+
+
+class AcceptanceReviewTest(unittest.TestCase):
+    """The second control on the hidden tests (PLANO.md 3.2): they must fail on the base commit, and a model of
+    another family than the local executor must find that they test what the requirement says. The verdict never
+    fails a task by itself: it informs a person ("warn") or sends the task to one before any round ("block")."""
+
+    def test_the_hidden_tests_are_read_by_another_family_before_the_first_round(self):
+        h = Harness()
+        status, t = h.run(lambda wt, n: write(wt, {"m.py": FIXED, "tests/test_m.py": UPDATED,
+                                                   NOTE_FILE: "TEST-CHANGED: test_f_is_one - f now returns 2\n"}))
+        self.assertEqual(status, "needs_human")
+        self.assertEqual(len(h.acceptance_reviews), 1)
+        agent, prompt = h.acceptance_reviews[0]
+        self.assertEqual(agent, "agy", "qwen is the executor family, so the reviewer is not of it")
+        self.assertIn("test_hidden_m.py", prompt, "the tests travel in the prompt: they are outside the sandbox")
+        self.assertIn("assertEqual(f(), 2)", prompt)
+        self.assertIn("Make f() return 2", prompt, "the requirement is what they are read against")
+        self.assertEqual(t["detail"]["acceptance_review"], "VALID")
+
+    def test_the_reviewer_is_never_of_the_executors_family(self):
+        h = Harness()
+        h.cfg["executor"]["primary"] = "gemma4:27b"      # Google, the family agy belongs to
+        h.run(lambda wt, n: write(wt, {"m.py": FIXED}))
+        self.assertEqual([a for a, _ in h.acceptance_reviews], ["claude"],
+                         "agy cannot be the second opinion on tests its own family would be judged by")
+
+    def test_warn_records_a_doubt_and_runs_anyway(self):
+        h = Harness(existing_test=PINNED.replace("assertEqual(f(), 1)", "assertIsInstance(f(), int)"))
+        h.acceptance_verdict, h.acceptance_reasons = "INVALID", ["test_hidden_m.py: contradicts the requirement"]
+        status, t = h.run(lambda wt, n: write(wt, {"m.py": FIXED}))
+        self.assertEqual(status, "passed", "warn does not stop the run")
+        self.assertEqual(t["detail"]["acceptance_review"], "INVALID")
+        self.assertIn("contradicts the requirement", " ".join(t["detail"]["acceptance_review_reasons"]))
+        self.assertIn("doubts the hidden tests", h.st.run("r1")["report"], "a person reads it before merging")
+
+    def test_block_stops_the_task_before_it_spends_a_round(self):
+        h = Harness()
+        h.cfg["review"]["acceptance"] = "block"
+        h.acceptance_verdict, h.acceptance_reasons = "INVALID", ["test_hidden_m.py: can never pass"]
+        status, t = h.run(lambda wt, n: write(wt, {"m.py": FIXED}))
+        self.assertEqual(status, "needs_human")
+        self.assertEqual(t["detail"]["stage"], "acceptance_review")
+        self.assertIn("can never pass", t["detail"]["reason"])
+        self.assertEqual(h.rounds, [], "not one executor round was spent")
+
+    def test_never_asks_nobody(self):
+        h = Harness(existing_test=PINNED.replace("assertEqual(f(), 1)", "assertIsInstance(f(), int)"))
+        h.cfg["review"]["acceptance"] = "never"
+        status, t = h.run(lambda wt, n: write(wt, {"m.py": FIXED}))
+        self.assertEqual(status, "passed")
+        self.assertEqual(h.acceptance_reviews, [])
+        self.assertEqual(t["detail"]["acceptance_review"], "not_reviewed")
+
+    def test_acceptance_files_reads_the_directory(self):
+        from orq.engine import acceptance_files
+        h = Harness()
+        text = acceptance_files(Path(json.loads(h.pf.read_text())["tasks"][0]["acceptance"]["dir"]))
+        self.assertIn("tests/test_hidden_m.py", text)
+        self.assertIn("assertEqual(f(), 2)", text)
 
 
 class BlockedTest(unittest.TestCase):

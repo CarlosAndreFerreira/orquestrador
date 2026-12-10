@@ -59,6 +59,16 @@ plan.json ──▶ orq (state machine, SQLite)
     allows it (instant on btrfs), else empty (a cold build).
   - A model that another running task uses is never unloaded to make room.
   - A crashed task stops new tasks from starting; the running ones finish. The report lists tasks in plan order.
+- **Who checks the hidden tests.** They are the only ground truth orq has, so two controls stand between a
+  wrong test and a wrong result. The first is a run: they must fail on the base commit, or the task ends as
+  `invalid_acceptance` before any round. The second (`review.acceptance`) is a reviewer of another family than
+  the local executor, which reads them against the requirement before the first round and answers VALID or
+  INVALID. It is asked only for a contradiction, an impossibility or a test that asserts nothing; missing
+  coverage is not a defect there, because a model asked to improve tests flags correct ones.
+  - `warn` (default): the verdict goes into the task and the report, and the run continues. The verdict is
+    unproven, so it informs a person instead of deciding.
+  - `block`: an INVALID task ends as `needs_human` before it spends a round.
+  - `never`: nobody is asked, and nothing of the hidden tests leaves the machine.
 - **What the executor hears when hidden tests fail:** only the names of the failing tests, never the
   assertions or expected values.
   - It reads unittest, pytest and `cargo test` output.
@@ -128,6 +138,7 @@ plan.json ──▶ orq (state machine, SQLite)
 
   | Situation | Who | Why |
   |---|---|---|
+  | Before the first round, with hidden tests | reviewer of another family: agy, or Claude | A wrong acceptance test is as bad as wrong code, and nothing else reads it (`review.acceptance`) |
   | First attempts | local primary (2 rounds) | Free, private |
   | Still failing | **advisor**: Claude Opus at effort `high`, read-only, gets the diff and the errors (and may read the repository), returns ≤ 8 lines. If it fails (quota, no answer): Gemini 4 Neon (High) through Antigravity, then the first model OpenRouter offers from `openrouter.preference` (DeepSeek V4 Pro, Kimi K3.1 Pro, GLM-5.4) | A cheap way to unblock the model before a full escalation |
   | After the hint | local primary (1 round, with the hint) | Uses the hint |
@@ -146,7 +157,8 @@ plan.json ──▶ orq (state machine, SQLite)
 ## Install
 
 Requirements: Python ≥ 3.11 (standard library only), git, Pi (`@earendil-works/pi-coding-agent`, default) or OpenCode ≥ 2.4, Ollama, bubblewrap (`bwrap`).
-Optional: Claude Code (`claude`) and Antigravity CLI (`agy`) for advisor, cloud and review steps.
+Optional: Claude Code (`claude`) and Antigravity CLI (`agy`) for advisor, cloud and review steps. A missing one
+is skipped with a note, and the next agent is asked; it never ends a run.
 
 ```bash
 cd ~/AI_PROJECTS/orquestrador
@@ -221,6 +233,9 @@ detached process, so it continues when the Claude session ends.
   - only the worktree and the tool's own configuration are visible;
   - checks and probes run **without network**.
   - The agent cannot read other projects, `~/.ssh` or the hidden tests (tested: `f0/test_sandbox.py`).
+- **The hidden tests leave the machine** when `review.acceptance` is `warn` or `block`: checking them means
+  sending them, with the task and its criteria, to the reviewer's provider (Anthropic or Google). The sandbox
+  keeps them from the executor, not from the reviewer. Set it to `never` to keep them on this machine.
 - **OpenRouter** (advisor of last resort) is paid per token and sends the task, the diff and the errors to
   OpenRouter and the model's provider. It has its own daily limit (`openrouter_calls_per_day`). The key comes
   from `OPENROUTER_API_KEY` or `~/.config/orq/openrouter.key` (only with mode 600) and is never logged.

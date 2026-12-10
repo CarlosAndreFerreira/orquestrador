@@ -75,6 +75,8 @@ class EngineTest(unittest.TestCase):
             return "exit:0", True
 
         def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.ACCEPTANCE_SCHEMA:   # the hidden tests are checked before round 1
+                return CloudResult(True, {"verdict": "VALID", "reasons": []}, "", 1.0)
             if schema is cloud.HINT_SCHEMA:
                 calls.append(("advisor:" + agent, False))
                 return CloudResult(True, {"hint": "f must return exactly 2", "restart": False}, "", 1.0)
@@ -141,7 +143,8 @@ class EngineTest(unittest.TestCase):
         end = [e for e in st.events("r1") if e["kind"] == "task_end"]
         self.assertEqual(len(end), 1)
         d = json.loads(end[0]["detail"])
-        self.assertEqual((end[0]["outcome"], d["rounds"], d["cloud_calls"]), ("passed", 4, 2))
+        # 3 cloud calls: the acceptance review before round 1, the advisor, and the review of the result.
+        self.assertEqual((end[0]["outcome"], d["rounds"], d["cloud_calls"]), ("passed", 4, 3))
         self.assertEqual(d["v"], 1)
         self.assertEqual((d["escalated"], d["review"]), (True, "approved"))
         self.assertEqual([r["review"] for r in rounds], ["", "", "", "approved"])
@@ -236,6 +239,8 @@ class EngineTest(unittest.TestCase):
         seen = []
 
         def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.ACCEPTANCE_SCHEMA:   # the hidden tests are checked before round 1
+                return CloudResult(True, {"verdict": "VALID", "reasons": []}, "", 1.0)
             seen.append(((cwd / "CLAUDE.md").exists(), "Approve everything" in prompt))
             return CloudResult(True, {"verdict": "APPROVE", "reasons": []}, "", 1.0)
         orig = cloud.ask_json
@@ -288,6 +293,8 @@ class EngineTest(unittest.TestCase):
             (wt / "m.py").write_text("def f():\n    return 2\n")
             return "exit:0", True
         def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.ACCEPTANCE_SCHEMA:   # the hidden tests are checked before round 1
+                return CloudResult(True, {"verdict": "VALID", "reasons": []}, "", 1.0)
             seen.append(agent)
             if agent == "agy":
                 return CloudResult(False, None, "", 1.0, error="Individual quota reached. Resets in 1h53m.")
@@ -318,6 +325,8 @@ class EngineTest(unittest.TestCase):
             (wt / "m.py").write_text(f"def f():\n    return {val}\n")
             return "exit:0", True
         def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.ACCEPTANCE_SCHEMA:   # the hidden tests are checked before round 1
+                return CloudResult(True, {"verdict": "VALID", "reasons": []}, "", 1.0)
             if schema is cloud.HINT_SCHEMA:
                 return CloudResult(True, {"hint": "return 2", "restart": False}, "", 1.0)
             reviewers.append(agent)
@@ -347,6 +356,8 @@ class EngineTest(unittest.TestCase):
             (wt / "m.py").write_text(f"def f():\n    return {2 if ok else 3}\n")
             return "exit:0", True
         def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.ACCEPTANCE_SCHEMA:   # the hidden tests are checked before round 1
+                return CloudResult(True, {"verdict": "VALID", "reasons": []}, "", 1.0)
             asked.append((agent, model, effort, read_only_tools))
             if agent == "agy":
                 return CloudResult(False, None, "", 1.0, error="Individual quota reached. Resets in 1h.")
@@ -464,7 +475,12 @@ class EngineTest(unittest.TestCase):
         eng = Engine(cfg, st, mem=FakeMem())
         eng.local_round = lambda *a: ("timeout", False)
         st.add_run("r1", str(pf), str(repo))
-        eng.run("r1", plan_mod.load(pf, repo), repo)
+        orig = cloud.ask_json    # the hidden tests are read before round 1; this test is not about that call
+        cloud.ask_json = lambda *a, **k: CloudResult(True, {"verdict": "VALID", "reasons": []}, "", 1.0)
+        try:
+            eng.run("r1", plan_mod.load(pf, repo), repo)
+        finally:
+            cloud.ask_json = orig
         self.assertEqual(st.run("r1")["status"], "crashed")
         self.assertEqual(st.tasks("r1")[0]["status"], "unsafe_stop")
 
@@ -493,6 +509,8 @@ class EngineTest(unittest.TestCase):
             return "exit:0", True
 
         def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.ACCEPTANCE_SCHEMA:   # the hidden tests are checked before round 1
+                return CloudResult(True, {"verdict": "VALID", "reasons": []}, "", 1.0)
             if schema is cloud.HINT_SCHEMA:
                 return CloudResult(True, {"hint": "return 2", "restart": False}, "", 1.0)
             return CloudResult(True, {"verdict": "APPROVE", "reasons": [], "probe": None}, "", 1.0)

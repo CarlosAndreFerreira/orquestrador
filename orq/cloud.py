@@ -35,6 +35,18 @@ VERDICT_SCHEMA = {
     },
     "required": ["verdict", "reasons", "probe"],
 }
+# The hidden acceptance tests are the only ground truth orq has, and nothing checked them but the run on the
+# base commit. Deliberately narrow: an LLM asked to improve tests flags correct ones (systematic overcorrection,
+# arXiv 2603.00539), so INVALID is reserved for a contradiction, an impossibility or a test that checks nothing.
+ACCEPTANCE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["VALID", "INVALID"]},
+        "reasons": {"type": "array", "items": {"type": "string"},
+                    "description": "For INVALID: one line per test at fault, naming it"},
+    },
+    "required": ["verdict", "reasons"],
+}
 HINT_SCHEMA = {
     "type": "object",
     "properties": {"hint": {"type": "string", "description": "At most 8 lines: what is wrong and what to do"},
@@ -65,7 +77,8 @@ def unavailable(error: str) -> bool:
     """Errors that mean "this agent cannot answer now" (quota, rate limit, login), not "bad answer"."""
     e = error.lower()
     return any(k in e for k in ("quota", "rate limit", "429", "not logged in", "resets in", "overloaded",
-                                "credits exhausted", "not set", "unreachable"))
+                                "credits exhausted", "not set", "unreachable", "cannot run ",
+                                "no such file", "not found"))
 
 
 def _claude_env() -> dict:
