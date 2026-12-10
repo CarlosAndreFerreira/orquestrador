@@ -905,3 +905,67 @@ class DecisionTest(unittest.TestCase):
                                                      "arguments": {"run_id": "r1", "task": "t1"}}})
         self.assertTrue(out["result"]["isError"])
         self.assertIn("gate is red", out["result"]["content"][0]["text"])
+
+
+class CrashReasonTest(unittest.TestCase):
+    """A run that dies has to say why. The reason was being computed and thrown away."""
+
+    def setUp(self):
+        from orq.state import State
+        self.cfg = copy.deepcopy(CFG)
+        self.cfg["paths"]["state"] = tempfile.mkdtemp(prefix="orq-crash-")
+        self.db = Path(self.cfg["paths"]["state"]) / "orq.db"
+        self.st = State(self.db)
+
+    def tearDown(self):
+        self.st.db.close()
+
+    def test_a_worker_that_died_is_reported_with_a_reason_and_its_tasks_are_not_running(self):
+        from orq import cli
+        self.st.add_run("r1", "plan.json", "/repo")
+        self.st.update_run("r1", status="running", pid=2 ** 22 - 1)      # a pid that cannot be alive
+        self.st.set_task("r1", "t1", "passed", branch="orq/r1/t1")
+        self.st.set_task("r1", "t2", "running", branch="orq/r1/t2")
+        self.st.set_task("r1", "t3", "pending")
+        run = cli.status(self.cfg, None)["runs"][0]
+        self.assertEqual(run["status"], "crashed")
+        self.assertIn("died without finishing", run["error"])
+        self.assertIn("orq abort", run["error"])                         # what it was not
+        self.assertEqual(self.st.run("r1")["error"], run["error"])       # written down, not just printed
+        got = {t["task_id"]: t["status"] for t in self.st.tasks("r1")}
+        self.assertEqual(got, {"t1": "passed", "t2": "crashed", "t3": "crashed"})
+
+    def test_a_reason_already_written_is_not_replaced_by_the_generic_one(self):
+        from orq import cli
+        self.st.add_run("r1", "plan.json", "/repo")
+        self.st.update_run("r1", status="running", pid=2 ** 22 - 1, error="t1: MemoryError()")
+        self.assertEqual(cli.status(self.cfg, None)["runs"][0]["error"], "t1: MemoryError()")
+
+    def test_a_run_that_did_not_crash_carries_no_reason(self):
+        from orq import cli
+        self.st.add_run("r1", "plan.json", "/repo")
+        self.st.update_run("r1", status="done", ended=1.0)
+        self.assertNotIn("error", cli.status(self.cfg, None)["runs"][0])
+
+    def test_a_database_written_before_the_column_existed_still_opens(self):
+        """Older ~/.orq/orq.db files have no `error` column, and CREATE TABLE IF NOT EXISTS adds nothing to
+        a table that is already there. Losing the log of every past run to a new column is not acceptable."""
+        import sqlite3
+
+        from orq.state import State
+        old = Path(self.cfg["paths"]["state"]) / "old.db"
+        db = sqlite3.connect(old)
+        db.executescript("CREATE TABLE runs (id TEXT PRIMARY KEY, plan TEXT NOT NULL, repo TEXT NOT NULL,"
+                         " status TEXT NOT NULL, pid INTEGER, pgid INTEGER, servers TEXT DEFAULT '[]',"
+                         " started REAL, ended REAL, report TEXT);")
+        db.execute("INSERT INTO runs (id, plan, repo, status) VALUES ('old1', 'p.json', '/repo', 'done')")
+        db.commit()
+        db.close()
+        st = State(old)
+        try:
+            self.assertEqual(st.run("old1")["status"], "done")           # the old run is still there
+            self.assertIsNone(st.run("old1")["error"])
+            st.update_run("old1", error="late news")
+            self.assertEqual(st.run("old1")["error"], "late news")
+        finally:
+            st.db.close()

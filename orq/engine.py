@@ -1016,11 +1016,14 @@ class Engine:
         finally:
             if self.cfg["memory"]["release_after_run"]:
                 self.mem.release_idle()
-        report = render_report(self.state, run_id, plan, base)
-        self.state.update_run(run_id, status=status, ended=time.time(), report=report)
+        # The reason was computed above and used to be returned to _work, which drops it: a run
+        # could only say `crashed`. It is now kept on the run and printed in the report.
+        report = render_report(self.state, run_id, plan, base, results.get("error"))
+        self.state.update_run(run_id, status=status, ended=time.time(), report=report,
+                              error=results.get("error"))
         return results
 
-def render_report(state: State, run_id: str, plan: Plan, base: str) -> str:
+def render_report(state: State, run_id: str, plan: Plan, base: str, error: str | None = None) -> str:
     lines = [f"# orq run {run_id}: {plan.title}", "", f"Base: `{base[:12]}`", "",
              "| Task | Status | Author | Risk | Review | Starts from | Branch |", "|---|---|---|---|---|---|---|"]
     order = {t.id: i for i, t in enumerate(plan.tasks)}       # plan order, not the order of the last update
@@ -1033,6 +1036,10 @@ def render_report(state: State, run_id: str, plan: Plan, base: str) -> str:
     if doubted:
         lines += ["", "A reviewer of another family doubts the hidden tests of: " + ", ".join(doubted) +
                       ". `orq status` has the reasons; read them before you merge."]
+    if error:
+        lines += ["", "## The run did not finish", "", f"`{error}`", "",
+                  "A task still shown as pending was never started; one shown as running was in flight when"
+                  " the run stopped, so its branch holds whatever the agent had written by then."]
     ev = state.events(run_id)
     tin, tout = sum(e["tokens_in"] for e in ev), sum(e["tokens_out"] for e in ev)
     cloud_kinds = ("advisor", "cloud_round", "review", "acceptance_review")

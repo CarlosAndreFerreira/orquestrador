@@ -101,9 +101,19 @@ def status(cfg: dict, run_id: str | None) -> dict:
         if r is None:
             raise SystemExit(f"no run {run_id}")
         if r["status"] in ("starting", "running") and r["pid"] and not _alive(r["pid"]):
-            st.update_run(r["id"], status="crashed", ended=time.time())     # the worker died without finishing
+            # The worker died without finishing and wrote nothing, so there is no reason to read:
+            # say that, rather than leave a bare `crashed`. Its tasks are not running either.
             r["status"] = "crashed"
+            r["error"] = r.get("error") or (f"the worker process (pid {r['pid']}) died without finishing "
+                                            "and did not say why; the run was not stopped with `orq abort`")
+            st.update_run(r["id"], status="crashed", ended=time.time(), error=r["error"])
+            for t in st.tasks(r["id"]):
+                if t["status"] in ("running", "pending"):
+                    st.set_task(r["id"], t["task_id"], "crashed",
+                                reason="the worker died; this task has no result")
         item = {k: r[k] for k in ("id", "status", "repo", "plan", "started", "ended")}
+        if r.get("error"):
+            item["error"] = r["error"]
         if run_id:
             item["tasks"] = [{"task": t["task_id"], "status": t["status"], "author": t["author"],
                               "branch": t["branch"], **{k: t["detail"].get(k) for k in ("risk", "review")}}

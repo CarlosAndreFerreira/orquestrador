@@ -285,6 +285,17 @@ detached process, so it continues when the Claude session ends.
 Copy `orq.example.toml` to `~/.config/orq/orq.toml`. Everything that decides who is called and when is
 data in that file: the ladder, review rules, budgets, memory limits, supervisor limits and skills.
 
+## Licence
+
+MIT, in `LICENSE`. You may use, copy, change and redistribute this, including commercially; what the licence
+asks in return is that the copyright notice travels with any copy or substantial portion of it, and it comes
+with no warranty.
+
+If you copy parts of it, or use the benchmarks or the method, please also cite the project and link to it:
+`CITATION.cff` has the details, and GitHub turns it into a "Cite this repository" button. The licence covers
+the code; a citation is what lets a number be traced back to the protocol that produced it, which is the
+whole point of freezing those protocols before each run.
+
 ## Status
 
 | Part | State |

@@ -829,3 +829,9 @@ class ParallelTasksTest(DependsOnTest):
         self.assertIn("boom", res["error"])
         self.assertEqual(st.run("r1")["status"], "crashed")
         self.assertEqual(res["t2"], "blocked")             # its dependency crashed: no rounds for it
+        # The reason used to be computed and dropped: a finished run could only say `crashed`.
+        self.assertIn("boom", st.run("r1")["error"])
+        self.assertIn("t1", st.run("r1")["error"])
+        report = st.run("r1")["report"]
+        self.assertIn("The run did not finish", report)
+        self.assertIn("boom", report)
