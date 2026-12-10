@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Write data/FROZEN, or check it (the same scheme as F5 and F6).
+
+Frozen: CRITERIA.pt.md up to `## 10. Congelamento`, the runner, the F5 files it imports, and the git tree of
+the orq under test (the tree, not the commit: a merge with another commit id but the same content still counts).
+Hashes are taken with CRLF turned into LF.
+
+  python3 freeze.py            # write data/FROZEN
+  python3 freeze.py --check    # exit 1 on any difference
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BENCH = HERE.parent
+FROZEN = BENCH / "data" / "FROZEN"
+LADDER_ORQ = Path(os.environ.get("LADDER_ORQ", Path.home() / "AI_PROJECTS/orquestrador-ladder"))
+PROTOCOL = "CRITERIA.pt.md"
+FREEZE_SECTION = "\n## 10. Congelamento"
+FILES = ["code/run_ladder.py", "code/freeze.py", "../2026-12-e2e/code/run_f5.py", "../2026-12-e2e/code/common.py",
+         "../2026-12-e2e/code/proxy.py", "../2026-12-e2e/data/tasks.json", "../2026-12-e2e/data/controls.jsonl"]
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def current() -> dict[str, str]:
+    text = (BENCH / PROTOCOL).read_text(encoding="utf-8")
+    if FREEZE_SECTION not in text:
+        raise SystemExit(f"{PROTOCOL}: no section '{FREEZE_SECTION.strip()}'")
+    out = {PROTOCOL: sha(text.split(FREEZE_SECTION)[0].encode())}
+    out |= {f: sha((BENCH / f).read_bytes()) for f in FILES}
+    r = subprocess.run(["git", "-C", str(LADDER_ORQ), "rev-parse", "HEAD^{tree}"], capture_output=True, text=True)
+    dirty = subprocess.run(["git", "-C", str(LADDER_ORQ), "status", "--porcelain", "--untracked-files=no"],
+                           capture_output=True, text=True).stdout.strip()
+    out["orq-tree"] = r.stdout.strip() + (" (dirty)" if dirty else "")
+    return out
+
+
+def main() -> int:
+    cur = current()
+    if "--check" not in sys.argv:
+        FROZEN.parent.mkdir(exist_ok=True)
+        FROZEN.write_text(f"# frozen {date.today()}\n" + "".join(f"{v}  {k}\n" for k, v in cur.items()))
+        print(f"wrote {FROZEN}")
+        return 0
+    lines = [ln for ln in FROZEN.read_text().splitlines() if ln and not ln.startswith("#")]
+    want = {k: v for v, k in (ln.split("  ", 1) for ln in lines)}
+    bad = [k for k in want if want[k] != cur.get(k)]
+    for k in bad:
+        print(f"CHANGED  {k}")
+    print("every frozen file matches" if not bad else f"{len(bad)} changed")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

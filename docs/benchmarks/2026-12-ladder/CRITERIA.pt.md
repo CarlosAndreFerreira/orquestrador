@@ -1,0 +1,127 @@
+# F8-escada: a escada do orq resolve mais do que um ciclo simples quando o feedback não dá pistas?
+
+Pré-registo, escrito em 2026-12-10, antes de qualquer corrida deste estudo.
+
+## 1. Pergunta e motivo
+
+No F5, com os nomes dos testes escondidos como feedback, o orq (A1) e o ciclo simples Pi + qwen4 (B)
+resolveram as mesmas 38/38 tarefas. A escada (advisor, backup, degrau na cloud) não mostrou valor, mas o
+estudo bateu no teto. O próprio F5 diz que os nomes dos testes são pistas fortes.
+
+Este estudo tira as pistas. Os dois braços recebem a mesma frase depois de uma volta falhada, sem nomes nem
+mensagens:
+
+> Hidden acceptance tests failed. Re-read the criteria, especially edge cases.
+
+É o modo `acceptance_feedback = "none"` do orq. Se a escada vale o que custa em tokens do Claude, tem de se
+ver aqui.
+
+## 2. Braços
+
+| Braço | O quê |
+|---|---|
+| **L** | orq com a escada por omissão: qwen4 2 voltas, advisor Claude Opus (effort high), qwen4 com a dica 1 volta, kat-coder 2, gemma4 1, Claude Sonnet 1. Testes escondidos como aceitação, `acceptance_feedback = "none"`. Advisor de reserva: só o agy (sem OpenRouter, como no F5) |
+| **P** | Pi + qwen4 em ciclo, até **6 voltas**: o mesmo número de voltas locais da escada (2 + 1 + 2 + 1). Depois de cada volta falhada, o mesmo texto que o executor do L recebe |
+
+O L tem uma tentativa a mais, na cloud. Faz parte do que se mede: é o degrau que se está a avaliar.
+
+Tudo o resto vem do F5 sem mudanças (`../2026-12-e2e/code`): bases, pastas de build quentes, juiz, proxy,
+supervisão (900 s por volta, 240 s parado, 420 s até à primeira edição) e sandbox.
+
+## 3. Tarefas
+
+As 38 tarefas medidas do F5 (`included()` do `run_f5.py`), todas. Não se escolhe um subconjunto "difícil" pelos
+resultados do F5: escolher pelas dificuldades passadas do B traz regressão à média.
+
+A ordem dos braços é sorteada por tarefa, com a semente `f8-escada-2026-12-10`.
+
+## 4. Piloto
+
+4 tarefas sorteadas com a mesma semente (`run_ladder.py --pilot`), nos dois braços. Os resultados ficam em
+`data/pilot.jsonl` e não entram na análise. As 4 tarefas voltam a correr na corrida principal.
+
+O piloto só verifica o harness:
+- o `orq.toml` do L tem `acceptance_feedback = "none"`;
+- o prompt de uma 2.ª volta do P tem a frase da secção 1 e não tem nomes de testes;
+- o estado do L está em `ladder-state` e não no `orq.db` normal;
+- os eventos do Claude têm `cache_read`;
+- o prompt de uma 2.ª volta do L e o prompt do advisor não têm nomes de testes. Verificado no código antes do
+  piloto: as linhas `ACCEPTANCE:` do script do F5 não correspondem aos padrões do `failing_test_names`, por isso
+  as "tentativas" do L ficam sem nomes, e o advisor recebe a mesma frase cega. A leitura prévia dos testes por
+  outra família (`acceptance_review`) não passa nada ao executor;
+- o `run_ladder.py` carrega uma só cópia do orq, a do `LADDER_ORQ` (`check_single_orq`). Com duas cópias, o P
+  correria com um sandbox por configurar.
+
+Um piloto de 4 tarefas não serve para medir a dificuldade. Não se muda nada no protocolo por causa do número
+de tarefas resolvidas no piloto.
+
+## 5. Código
+
+- O orq testado é `LADDER_ORQ` (`~/AI_PROJECTS/orquestrador-ladder`), com a contabilidade de tokens por cache
+  (ramo `acct-cloud-tokens`). O congelamento regista a árvore git (`HEAD^{tree}`), por isso um merge com outro
+  commit mas o mesmo conteúdo continua válido.
+- O checkout do F5 (`~/AI_PROJECTS/orquestrador`) fica fixo para o F6 e não é usado aqui.
+- O L guarda o estado em `~/AI_PROJECTS/orq-runs/f5-e2e/ladder-state`.
+
+## 6. Métricas
+
+**Primária:** tarefas resolvidas pelo juiz do F5, por braço.
+
+**Secundárias:**
+1. Tokens do Claude do L: entrada nova (sem leituras de cache), leituras de cache e saída, por braço e por tarefa
+   resolvida (`orq stats`, `cloud_tokens`, no `ladder-state`).
+2. Tempo por tarefa, mediana por braço.
+3. Voltas até resolver.
+4. **Onde o L resolveu**, a partir dos eventos: qwen4 nas voltas 1–2, volta com a dica do advisor, kat-coder,
+   gemma4, ou Sonnet.
+
+## 7. Análise e regras de decisão (fixadas antes)
+
+**Teste:** McNemar exato, bilateral, α = 0,05, sobre os pares discordantes (uma tarefa resolvida por um braço e
+não pelo outro).
+
+**Efeito mínimo detetável:** com 38 pares, só uma diferença grande dá significância. São precisos pelo menos 6
+pares discordantes todos a favor de um braço (p = 0,031), ou 8 contra 1 (p = 0,039). Com 9 contra 2, p = 0,065.
+
+| Resultado | Decisão |
+|---|---|
+| **R1:** L resolve mais, p < 0,05 | A escada vale sem pistas. Fica por omissão |
+| **R2:** p ≥ 0,05 e o Sonnet resolveu no máximo 1 tarefa | O degrau do Sonnet passa a opcional (desligado por omissão). Cada chamada custou cerca de 0,5 M de tokens de entrada no uso real |
+| **R3:** p ≥ 0,05 e a volta com a dica do advisor resolveu menos de 3 tarefas | O advisor passa a ser chamado só depois de uma volta sem progresso |
+| **R4:** P resolve 36 ou mais | O estudo bateu outra vez no teto: inconclusivo. Não se tira conclusão sobre a escada |
+
+R2 e R3 podem valer os dois.
+
+## 8. Ameaças à validade (escritas antes)
+
+1. **Uma corrida por tarefa.** Os modelos locais não são determinísticos; uma tarefa pode cair para qualquer
+   lado por sorte. Com 38 pares, uma diferença pequena não se distingue de ruído.
+2. **Contaminação.** As tarefas são públicas e podem estar nos dados de treino dos modelos, como no F5.
+3. **O mesmo autor** escreveu o orq, o harness, o juiz e este protocolo.
+4. **O feedback cego é mais duro do que o uso real.** No uso real o orq dá nomes de testes. Este estudo mede a
+   escada no pior caso de feedback, não no caso normal.
+5. **O L tem um degrau na cloud que o P não tem.** É intencional: é o degrau que se avalia. A regra R2 separa o
+   que veio dele.
+
+## 9. Orçamento e tempo
+
+- **Tempo:** no F5, cerca de 2/3 das tarefas ficaram resolvidas à 1.ª volta. As restantes podem ir até 6 voltas
+  de 15 minutos em cada braço. Estimativa: **40 a 50 horas** de máquina, cerca de 2 dias seguidos.
+- **Cloud:** advisor Opus e Sonnet só no L, na subscrição Claude (preço marginal zero, como no F6). Estimativa:
+  10 a 15 chamadas ao advisor e até 10 ao Sonnet.
+- **Ordem:** primeiro o C1 do F6, depois as revisões do F6 (4 a 5 dias), e só então o F8. O F8 usa muita CPU,
+  cargo e GPU. Ao mesmo tempo que o F6, empurraria as probes para lá dos 180 s medidos numa máquina parada.
+  Também gasta a mesma subscrição Claude, e o `run_police.py` pára uma família quando o revisor não responde.
+- **Entrada fora do congelamento:** o L lê o `~/.config/orq/orq.toml` do utilizador (hoje só
+  `review.probe_timeout = 180`). Regista-se o conteúdo dele no dia em que o F8 começar.
+- **Onde correr:** no worktree `~/AI_PROJECTS/orquestrador-f8`, que não muda de ramo durante o F8.
+
+## 10. Congelamento
+
+`python3 code/freeze.py` escreve `data/FROZEN` com:
+- o hash deste ficheiro até esta secção;
+- o hash do `code/run_ladder.py` e dos ficheiros do F5 que ele importa;
+- a árvore git do `LADDER_ORQ`.
+
+`python3 code/freeze.py --check` tem de passar antes do piloto e antes da corrida principal. Emendas vão
+depois desta secção, datadas.
