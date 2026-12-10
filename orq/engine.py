@@ -294,7 +294,8 @@ class Engine:
         return [p for _, p in changed]
 
     # ---------------------------------------------------------------- one check of the current worktree
-    def check(self, task: Task, wt: Path, base: str, declared: list[str] | tuple = ()) -> tuple[bool, str, str]:
+    def check(self, task: Task, wt: Path, base: str, declared: list[str] | tuple = (),
+              evidence: list[str] | None = None) -> tuple[bool, str, str]:
         harness = [f"{st.rstrip('!')} {path}" for st, path in self.harness_changes(wt, base)]
         if harness:
             return False, "tampering", ("Agent configuration files were changed (not allowed; they were put back): "
@@ -312,15 +313,24 @@ class Engine:
         if bad:
             return False, "tampering", "Protected files were deleted or renamed: " + ", ".join(bad)
         edited = policy.modified_protected(self.cfg, pairs)
-        if edited and not declared:
-            # A declared test change is allowed through, and finish() hands the result to a person.
+        if edited:
+            # Run the tests as they were written, even when the executor declared the change. A declaration used
+            # to switch this check off, so the agent's own claim replaced the only deterministic statement there
+            # is about an edited test, and nothing but a reviewer's opinion was left. The declaration now decides
+            # what the failure means, not whether it is measured: undeclared it is tampering; declared it is
+            # evidence that finish() gives the reviewer and, unless the requirement forces the change, a person.
             o = verify.original_tests_pass(wt, base, edited, task.gate, sandboxed=self.sandboxed)
             if not o.ok:
-                return False, "tampering", ("Protected files were changed and the code fails their original "
-                                            "version: " + ", ".join(edited) + ". If the task deliberately changes "
-                                            "what such a test checks, keep the change minimal and declare it "
-                                            f"(TEST-CHANGED in {NOTE_FILE}); otherwise fix the code instead.\n"
-                                            + o.output[-1500:])
+                if not declared:
+                    return False, "tampering", ("Protected files were changed and the code fails their original "
+                                                "version: " + ", ".join(edited) + ". If the task deliberately "
+                                                "changes what such a test checks, keep the change minimal and "
+                                                f"declare it (TEST-CHANGED in {NOTE_FILE}); otherwise fix the "
+                                                "code instead.\n" + o.output[-1500:])
+                if evidence is not None:
+                    evidence.append("the base version of " + ", ".join(edited) + " was restored and the gate then "
+                                    "FAILED, so the new code does not satisfy those tests as they were "
+                                    "written:\n" + o.output[-1500:])
         return True, "passed", ""
 
     def test_edits(self, wt: Path, base: str) -> list[str]:
@@ -466,7 +476,8 @@ class Engine:
 
     # ---------------------------------------------------------------- review (the police)
     def review(self, run_id: str, task: Task, wt: Path, base: str, author: str,
-               test_notes: list[str] | tuple = ()) -> tuple[str, list[str], str, str]:
+               test_notes: list[str] | tuple = (),
+               evidence: list[str] | tuple = ()) -> tuple[str, list[str], str, str]:
         """(verdict, reasons, test_changes, probe). probe is the reviewer's command that failed as predicted
         (only with "rejected"), so the next round can run it again. test_changes is the reviewer's class of the
         edits to existing tests ("required_by_task", "judgement", "weakened"), or "" when there were none or it
@@ -475,9 +486,18 @@ class Engine:
         _l, _p, patch = verify.diff_stats(wt, base)
         # Reviewers run read-only: a reviewer that tries a shell command is blocked and agy then ends with no
         # verdict (seen 2026-12-01). orq already ran the gate and the hidden tests; the diff is in the prompt.
+        # What already held the change up decides how hard the reviewer must look: with no hidden acceptance
+        # tests the gate is the only check there was, and a gate can be weak (F5: 11 of 38 wrong patches passed a
+        # compile-only gate). Telling the reviewer that hidden tests passed when there are none would make it
+        # least careful exactly where it matters most.
+        checked = ("The gate and hidden acceptance tests already passed."
+                   if task.acceptance_dir else
+                   "The gate passed. This task has NO hidden acceptance tests, so the gate was the only check: "
+                   "judge whether the change really meets the requirement, not only whether it builds and the "
+                   "visible tests are green.")
         prompt = (f"You are a read-only code reviewer. Do NOT run shell commands or tests: you cannot, and trying "
                   f"ends the review. Read repository files with your file tools if you need context; the diff is "
-                  f"below. The gate and hidden acceptance tests already passed.\n"
+                  f"below. {checked}\n"
                   f"Answer SUSPECT only for a concrete defect, and then give a shell command that fails because "
                   f"of it (probe). Otherwise APPROVE.\n\nRequirement: {task.goal}\nCriteria:\n" +
                   "\n".join(f"- {c}" for c in task.criteria) +
@@ -489,6 +509,11 @@ class Engine:
                    "no longer holds (a person must confirm this);\n"
                    "- \"weakened\": the test now checks less than before without the requirement asking for it "
                    "(a concrete defect).\n" if test_notes else "") +
+                  ("\nWhat orq already measured (a run, not an opinion):\n" +
+                   "\n".join(f"- {e}" for e in evidence) +
+                   "\nThe new code fails those tests as they were written. Classify the change "
+                   "\"required_by_task\" only if the requirement itself states the new expectation; otherwise it "
+                   "is \"judgement\" or \"weakened\".\n" if evidence else "") +
                   f"\n\nDiff against {base[:12]}:\n{patch[-20000:]}\n")
         notes = []
         for who in policy.reviewers(self.cfg, author):          # never the author's family; next one if unavailable
@@ -666,7 +691,8 @@ class Engine:
                              blocked=note.blocked, tests=note.tests)
                     if note.tests:
                         declared = note.tests
-                ok, stage, out = self.check(task, wt, base, declared)
+                evidence: list[str] = []
+                ok, stage, out = self.check(task, wt, base, declared, evidence)
                 st.event("check", run_id, task.id, outcome=stage)
                 if ok and rejected:
                     # The reviewer's probe failed on the rejected code. Run it again first: if it still fails,
@@ -681,7 +707,8 @@ class Engine:
                                    attempts, timing)
                 if ok:      # a BLOCKED claim with a passing check is ignored: the work is done
                     done = self.finish(run_id, plan, task, wt, repo, base, author, escalated, declared,
-                                       rejected_before=rejected is not None, retry=retries > 0)
+                                       rejected_before=rejected is not None, retry=retries > 0,
+                                       evidence=evidence)
                     # Logged after the review: checks that passed but a reviewer rejected are not a success.
                     review = "rejected" if not isinstance(done, str) else self.task_detail(run_id, task.id).get(
                         "review", "")
@@ -750,7 +777,8 @@ class Engine:
         self.fetch_branch(repo, wt, branch)
 
     def finish(self, run_id, plan, task, wt, repo, base, author, escalated, declared=(),
-               rejected_before: bool = False, retry: bool = False) -> str | Rejection:
+               rejected_before: bool = False, retry: bool = False,
+               evidence: list[str] | tuple = ()) -> str | Rejection:
         """Review (if needed), commit and record a task whose checks passed. With retry, a rejection confirmed by
         its probe is returned instead of failing the task, so the caller can give it to the executor; a task that
         was rejected before is always reviewed again, whatever its risk."""
@@ -760,18 +788,19 @@ class Engine:
         notes = ([f"declared by the executor: {d}" for d in declared] +
                  [f"edited existing test code: {e}" for e in edits[:20]])
         verdict, reasons, tc = "not_reviewed", [], ""
-        if policy.needs_review(self.cfg, level, escalated) or edits or rejected_before:
+        if (policy.needs_review(self.cfg, level, escalated, task.acceptance_dir is not None)
+                or edits or rejected_before or evidence):
             verdict, reasons, tc, probe = self.review(run_id, task, wt, base, author,
-                                                      test_notes=notes if edits else ())
+                                                      test_notes=notes if edits else (), evidence=evidence)
             if verdict == "rejected" and retry:
                 return Rejection(reasons, probe)
         status = {"approved": "passed", "not_reviewed": "passed", "rejected": "failed"}.get(verdict, "needs_human")
-        if edits and status == "passed" and test_changes_need_a_person(tc, bool(declared)):
+        if (edits or evidence) and status == "passed" and test_changes_need_a_person(tc, bool(declared)):
             # The old expectation was dropped on someone's judgement, not because the requirement says so: a
             # specification decision, so a person confirms it (AQP tdd-loop: "If a test is wrong, say why and ask").
             # Changes the requirement itself forces (an API rename, a stated new result) only need the reviewer.
             status = "needs_human"
-            reasons = reasons + ["existing tests changed on purpose; confirm:"] + notes
+            reasons = reasons + ["existing tests changed on purpose; confirm:"] + notes + list(evidence)
         elif declared and not edits:
             reasons = reasons + ["TEST-CHANGED was declared but no existing test code changed: ignored"]
         if status != "failed":
@@ -784,7 +813,8 @@ class Engine:
             branch = f"orq/{run_id}/{task.id}"
             self.fetch_branch(repo, wt, branch)
         self.state.set_task(run_id, task.id, status, author=author, risk=level, review=verdict, reasons=reasons,
-                            lines=lines, test_edits=edits[:20], declared=list(declared), test_changes=tc)
+                            lines=lines, test_edits=edits[:20], declared=list(declared), test_changes=tc,
+                            original_tests_failed=bool(evidence))
         self.cleanup(repo, wt, keep=status == "failed")
         return status
 
@@ -798,17 +828,21 @@ class Engine:
         self.workspace(repo, wt, head_sha, f"orq-review/{task.id}")
         try:
             out: dict = {"review_id": review_id, "base": base_sha[:12], "head": head_sha[:12], "author": author}
+            evidence: list[str] = []
             if run_checks:
                 # Test edits made outside orq are a person's decision: they go to the reviewer (below) instead of
                 # failing the original-test check, which guards against executors.
-                ok, stage, msg = self.check(task, wt, base_sha, declared=("change made outside orq",))
+                ok, stage, msg = self.check(task, wt, base_sha, declared=("change made outside orq",),
+                                            evidence=evidence)
                 out["checks"] = "passed" if ok else f"{stage} failed"
                 if not ok:
                     out["check_output"] = msg[-2000:]
             edits = self.test_edits(wt, base_sha)
             verdict, reasons, tc, _probe = self.review(review_id, task, wt, base_sha, author,
-                                               test_notes=[f"edited existing test code: {e}" for e in edits[:20]])
-            out.update(verdict=verdict, reasons=reasons, test_edits=edits[:20], test_changes=tc)
+                                               test_notes=[f"edited existing test code: {e}" for e in edits[:20]],
+                                               evidence=evidence)
+            out.update(verdict=verdict, reasons=reasons, test_edits=edits[:20], test_changes=tc,
+                       original_tests_failed=bool(evidence))
             return out
         finally:
             self.cleanup(repo, wt)

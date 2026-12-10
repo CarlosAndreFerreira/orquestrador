@@ -59,6 +59,10 @@ DEFAULTS: dict = {
     },
     "review": {
         "when": "high_risk",             # always | high_risk | never
+        # With "high_risk": also review a task that has no hidden acceptance tests, whatever its risk. Its gate
+        # is then the only check, and a weak gate passes wrong code silently (F5, 2026-12-09: 11 of 38 wrong
+        # patches, every one rated low risk, none reviewed). false keeps the earlier behaviour.
+        "require_without_acceptance": True,
         "models": {"agy": "gemini-4-neon-medium", "claude": "opus"},   # stage 1 reviewer model per agent
         "max_lines": 300,                # more changed lines than this = high risk
         "retry_rejected": 1,             # a rejection confirmed by its probe goes back to the executor this often

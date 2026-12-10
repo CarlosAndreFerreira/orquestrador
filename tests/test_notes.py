@@ -185,6 +185,88 @@ class DeclaredTestChangeTest(unittest.TestCase):
         self.assertEqual(t["detail"]["review"], "not_reviewed")
 
 
+class OriginalTestsEvidenceTest(unittest.TestCase):
+    """A declared test change no longer switches off the one deterministic check on an edited test. The base
+    version of the test always runs against the new code; when it fails, the reviewer gets that run as fact."""
+
+    def test_a_declared_change_still_runs_the_original_tests(self):
+        h = Harness()
+        h.test_changes = "required_by_task"
+        status, t = h.run(lambda wt, n: write(wt, {
+            "m.py": FIXED, "tests/test_m.py": UPDATED,
+            NOTE_FILE: "TEST-CHANGED: test_f_is_one - the task says f returns 2\n"}))
+        self.assertEqual(status, "passed", "the requirement forces the change, so the reviewer decides")
+        self.assertTrue(t["detail"]["original_tests_failed"])
+        prompt = h.reviews[0][1]
+        self.assertIn("a run, not an opinion", prompt)
+        self.assertIn("tests/test_m.py", prompt)
+
+    def test_a_declared_change_a_person_must_confirm_carries_the_evidence(self):
+        h = Harness()
+        h.test_changes = "judgement"
+        status, t = h.run(lambda wt, n: write(wt, {
+            "m.py": FIXED, "tests/test_m.py": UPDATED,
+            NOTE_FILE: "TEST-CHANGED: test_f_is_one - seems outdated\n"}))
+        self.assertEqual(status, "needs_human")
+        self.assertTrue(t["detail"]["original_tests_failed"])
+        self.assertIn("as they were written", " ".join(t["detail"]["reasons"]))
+
+    def test_no_evidence_when_the_original_tests_still_pass(self):
+        loose = PINNED.replace("assertEqual(f(), 1)", "assertIsInstance(f(), int)")
+        h = Harness(existing_test=loose)
+        h.test_changes = "required_by_task"
+        status, t = h.run(lambda wt, n: write(wt, {
+            "m.py": FIXED,
+            "tests/test_m.py": loose.replace("assertIsInstance(f(), int)", "assertEqual(f(), 2)"),
+            NOTE_FILE: "TEST-CHANGED: test_f_is_one - the task says f returns 2\n"}))
+        self.assertEqual(status, "passed")
+        self.assertFalse(t["detail"]["original_tests_failed"])
+        self.assertNotIn("a run, not an opinion", h.reviews[0][1])
+
+
+class ReviewWithoutAcceptanceTest(unittest.TestCase):
+    """F5, 2026-12-09: with a compile-only gate and no hidden tests, orq reported `passed` on 38 of 38 tasks and
+    the judge failed 11. All 11 were rated low risk, so none was reviewed. A task whose gate is the only check is
+    now reviewed whatever its risk."""
+
+    @staticmethod
+    def drop_acceptance(h):
+        d = json.loads(h.pf.read_text())
+        d["tasks"][0].pop("acceptance")
+        h.pf.write_text(json.dumps(d))
+
+    def test_a_task_without_hidden_tests_is_reviewed(self):
+        h = Harness()
+        self.drop_acceptance(h)
+        status, t = h.run(lambda wt, n: write(wt, {"extra.py": "X = 1\n"}))
+        self.assertEqual(status, "passed")
+        self.assertEqual(len(h.reviews), 1, "the gate is the only check, so a reviewer looks at the change")
+        self.assertEqual(t["detail"]["review"], "approved")
+        self.assertIn("NO hidden acceptance tests", h.reviews[0][1], "the reviewer is told what held it up")
+
+    def test_a_reviewer_of_a_task_with_hidden_tests_is_told_they_passed(self):
+        h = Harness()
+        h.cfg["review"]["when"] = "always"
+        status, _t = h.run(lambda wt, n: write(wt, {"m.py": FIXED, "tests/test_m.py": UPDATED,
+                                                    NOTE_FILE: "TEST-CHANGED: test_f_is_one - f now returns 2\n"}))
+        self.assertEqual(status, "needs_human")
+        self.assertIn("hidden acceptance tests already passed", h.reviews[0][1])
+
+    def test_the_rule_can_be_turned_off(self):
+        h = Harness()
+        self.drop_acceptance(h)
+        h.cfg["review"]["require_without_acceptance"] = False
+        status, t = h.run(lambda wt, n: write(wt, {"extra.py": "X = 1\n"}))
+        self.assertEqual(status, "passed")
+        self.assertEqual((len(h.reviews), t["detail"]["review"]), (0, "not_reviewed"))
+
+    def test_a_low_risk_task_with_hidden_tests_is_still_not_reviewed(self):
+        h = Harness(existing_test=PINNED.replace("assertEqual(f(), 1)", "assertIsInstance(f(), int)"))
+        status, t = h.run(lambda wt, n: write(wt, {"m.py": FIXED}))
+        self.assertEqual(status, "passed")
+        self.assertEqual((len(h.reviews), t["detail"]["review"]), (0, "not_reviewed"))
+
+
 class BlockedTest(unittest.TestCase):
     def test_blocked_from_the_cloud_rung_stops_the_ladder(self):
         h = Harness()

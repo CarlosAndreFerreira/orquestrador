@@ -65,6 +65,21 @@ class PolicyTest(unittest.TestCase):
         self.assertFalse(policy.needs_review(CFG, "low", escalated=False))
         self.assertTrue(policy.needs_review(CFG, "low", escalated=True))
 
+    def test_a_task_without_hidden_tests_is_reviewed(self):
+        # F5, 2026-12-09: with a compile-only gate, 11 of 38 patches orq called `passed` were wrong, and the risk
+        # rule rated every one of them low, so not one reached a reviewer.
+        self.assertFalse(policy.needs_review(CFG, "low", False, has_acceptance=True))
+        self.assertTrue(policy.needs_review(CFG, "low", False, has_acceptance=False))
+        off = copy.deepcopy(CFG)
+        off["review"]["require_without_acceptance"] = False
+        self.assertFalse(policy.needs_review(off, "low", False, has_acceptance=False))
+        never = copy.deepcopy(CFG)
+        never["review"]["when"] = "never"
+        self.assertFalse(policy.needs_review(never, "high", True, has_acceptance=False), "never means never")
+        always = copy.deepcopy(CFG)
+        always["review"]["when"] = "always"
+        self.assertTrue(policy.needs_review(always, "low", False, has_acceptance=True))
+
     def test_tampering_rules(self):
         self.assertEqual(policy.tampered(CFG, [("A", "tests/test_new.py"), ("M", "src/x.py")]), [])
         self.assertEqual(policy.tampered(CFG, [("M", "tests/test_x.py")]), [])          # judged by running it

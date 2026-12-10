@@ -24,6 +24,8 @@ Estas regras vêm de medições feitas nesta máquina a 2026-12-01 (`~/AI_PROJEC
 | Um modelo local chamou o gate vezes sem conta depois de este passar. | Um **supervisor** para a volta quando há uma chamada de ferramenta repetida ou quando o agente fica parado. Os degraus cloud (Claude, agy) correm com `stream-json`, por isso as mesmas regras aplicam-se a eles, mais uma paragem quando o CLI não envia nenhum evento durante `stall_s` segundos. Os eventos de cada volta cloud ficam guardados ao lado do clone da tarefa (`*.ndjson`). |
 | Uma chamada ao Claude com os teus servidores MCP carregados gastou cerca de 110k tokens. Sem eles, gastou cerca de 6k. | As chamadas ao advisor e ao revisor correm **sem servidores MCP** e só com ferramentas de leitura (modo plan): mediram-se cerca de 67–78k tokens numa revisão do Claude e cerca de 124k num conselho do agy. Por isso, o advisor só corre quando o modelo local fica preso, e a revisão só em tarefas com risco ou escaladas, dentro de um orçamento diário. |
 | Os revisores que só leem texto rejeitam menos de metade dos patches errados. | A revisão é **a segunda linha, não a primeira**. Um veredicto SUSPECT tem de trazer um comando de sonda. O orq corre a sonda, e só uma sonda que falha rejeita o patch. Uma rejeição confirmada volta ao executor uma vez (`review.retry_rejected`, por omissão 1): o orq corre primeiro a mesma sonda outra vez, e depois um revisor verifica sempre a correção. |
+| Com um gate que só compila e sem testes escondidos (F5, 09-12-2026), o orq deu `passed` em 38 de 38 tarefas e o juiz reprovou 11. A regra de risco classificou as 11 como baixo risco, por isso nenhuma foi revista. | Uma tarefa **sem testes de aceitação escondidos** é revista seja qual for o risco (`review.require_without_acceptance`, ligado por omissão). O gate é então a única verificação, e o orq não sabe se esse gate é forte. |
+| Uma linha `TEST-CHANGED` desligava a única verificação determinística sobre um teste editado, e ficava só a opinião de um revisor. | A versão original de um teste editado **corre sempre**. Sem declaração, falhar é adulteração, como antes. Com declaração, é prova: o revisor é informado de que o novo código falha esses testes tal como estavam escritos, e uma mudança que o requisito não obriga vai para uma pessoa. |
 
 ## Como funciona
 
@@ -97,6 +99,12 @@ plan.json ──▶ orq (máquina de estados, SQLite)
   teste protegidos e em módulos de testes Rust inline (a partir do primeiro `#[cfg(test)] mod`; um
   `#[cfg(test)]` numa função ou num campo não marca o início do código de teste). O revisor é avisado de onde estão. Testes novos
   acrescentados a um ficheiro existente não contam.
+  - **A versão original corre sempre.** O orq repõe a versão base de cada teste protegido editado numa cópia do
+    worktree e corre o gate aí, tenha o executor declarado a mudança ou não. Sem declaração, falhar é
+    adulteração e a volta falha. Com declaração, a corrida é a prova que o revisor recebe, numa secção própria
+    do prompt ("uma medição, não uma opinião"), e `required_by_task` passa a ser a única classe que não acaba em
+    `needs_human`. Porquê: uma declaração saltava a verificação por completo, por isso a afirmação do próprio
+    executor substituía a única coisa determinística que existe sobre um teste editado.
 - **Quem confirma uma mudança num teste:** o revisor (de outra família, não o executor) classifica as edições a
   testes existentes:
 
@@ -132,7 +140,7 @@ plan.json ──▶ orq (máquina de estados, SQLite)
   | Continua a falhar | backup local: kat-coder (2 voltas, recomeça do commit base) | Outro modelo |
   | Continua a falhar | segundo backup local: gemma4 (1 volta, do commit base) | Outra família: falha de outra maneira |
   | Continua a falhar | executor na cloud: Claude Sonnet (1 volta, do commit base) | Último recurso |
-  | Passou, com risco ou escalada | revisor: agy, ou o Claude se o autor for da Google | Nunca da família do autor |
+  | Passou, e com risco, escalada ou sem testes escondidos | revisor: agy, ou o Claude se o autor for da Google | Nunca da família do autor |
   | Depois de uma falha | cada verificação falhada fica como evento no estado SQLite do orq (modelo, fase, saída) | Dados para o routing; escrever no playbook do AQP **ainda não está construído** |
 
 - **Memória:** esta máquina tem memória unificada, ou seja, o CPU e a GPU partilham os 128 GB. Antes de
