@@ -116,12 +116,14 @@ Agregado, por braço:
   a verdade: uma probe que falha num positivo é um falso alarme confirmado por uma corrida, o que seria mau de
   outra maneira.
 
-  A separação do `timeout` não é um detalhe. O `verify.probe` corre com 120 s fixos no código, e no `review()`
-  **uma probe que expira conta como defeito confirmado** (`if not res.ok`), porque expirar e falhar são a mesma
-  coisa para o `Check`. Num repositório Rust, 120 s podem não dar para compilar o binário de teste, mesmo com a
-  pasta de build quente. Se isto acontecer muito, o estudo mede o relógio e não a polícia, e a taxa de rejeição
-  fica inflacionada. O `run_police.py` distingue os dois pelo `[timeout]` que o `verify._run_checks` escreve no
-  fim da saída, e o número sai separado no relatório.
+  A separação do `timeout` não é um detalhe, e deu origem a uma correção no orq antes de este estudo correr.
+  Até ao commit `b738070`, o `verify.probe` corria com 120 s fixos no código e **uma probe que expirava contava
+  como defeito confirmado** (`if not res.ok`), porque expirar e falhar eram a mesma coisa para o `Check`. Num
+  repositório Rust, 120 s podem não dar para compilar o binário de teste, mesmo com a pasta de build quente, e o
+  estudo teria medido o relógio e chamado deteção ao resultado. Agora o `Check` leva `timed_out`, uma probe que
+  não acaba manda a tarefa para uma pessoa em vez de a rejeitar, e o tempo é configurável
+  (`review.probe_timeout`). **O estudo corre com essa versão ou mais recente**, e o `run_police.py` continua a
+  saber ler os dados de uma anterior.
 - **Concordância entre famílias:** em quantos patches o agy e o Claude dizem o mesmo, e se os desacordos vão todos
   no mesmo sentido.
 
@@ -160,11 +162,11 @@ Agregado, por braço:
   variação da própria polícia.
 - **Quem escreve o estudo escreveu a polícia.** Por isso estes critérios ficam congelados antes, com hashes, como no
   F5.
-- **A probe pode estar a medir o relógio.** Ver a secção 5: 120 s fixos, e expirar conta como defeito confirmado.
-  Se mais de um quinto das probes expirar, este estudo não responde ao H3 e o número de rejeições não se pode ler
-  como deteção. **Regra decidida antes:** nesse caso, o H3 fica por responder, corrige-se o orq (um tempo
-  configurável, e expirar passa a `needs_human` em vez de rejeição) e o estudo corre outra vez, com uma emenda
-  datada a dizer o que mudou.
+- **A probe pode estar a medir o relógio.** Ver a secção 5: já não rejeita, mas continua a poder expirar, e uma
+  probe que expira não diz nada sobre o patch. **Regra decidida antes:** se mais de um quinto das probes expirar,
+  o H3 fica por responder e o número não se lê como deteção; sobe-se o `review.probe_timeout` para um valor
+  medido nestes repositórios e o estudo corre outra vez, com uma emenda datada a dizer qual foi o valor e
+  porquê.
 - **A probe corre na máquina.** Um comando que o revisor escreve é executado em sandbox. Não é uma ameaça à validade
   mas é à máquina, e já está tratado no orq.
 

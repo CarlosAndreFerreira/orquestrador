@@ -83,16 +83,16 @@ def prepare(tid: str, patch: str, d: Path) -> tuple[Path, str]:
 
 
 def probe_outcome(reasons: list[str], event: str) -> str:
-    """confirmed / not_confirmed / timeout / none.
+    """confirmed / not_confirmed / timed_out / none.
 
-    The probe event only says confirmed or not. A probe that times out counts as confirmed inside orq (the
-    command did not succeed), which is a real decision of the tool and not a bug of this script, so it is
-    separated here by the `[timeout]` that verify._run_checks writes at the end of the output.
+    Since orq b738070 the probe event says timed_out itself, and an unfinished probe no longer rejects. Before
+    that commit it was written down as confirmed, so a run of this study against an older orq is still read
+    correctly, from the `[timeout]` that verify._run_checks writes at the end of the output.
     """
     if not event:
         return "none"
     if event == "confirmed" and any("[timeout]" in r for r in reasons):
-        return "timeout"
+        return "timed_out"
     return event
 
 
