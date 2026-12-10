@@ -131,11 +131,20 @@ Agregado, por braço:
 
 - **Emparelhado:** os mesmos patches nos dois revisores. McNemar exato bilateral, α = 0,05, intervalo de Newcombe a
   95% para as diferenças, como no F5.
-- **H1 confirma-se** se a polícia rejeitar mais de metade dos patches errados, com o limite inferior do intervalo de
-  95% acima de 0. Rejeitar menos de um quarto é a resposta contrária, e é publicável na mesma.
+- **Parar um patch** é qualquer veredicto final que não seja `approved`: tanto `rejected` (volta ao executor)
+  como `needs_human` (pára para uma pessoa). Nos dois casos o orq não aceitou o patch em silêncio, que é o que
+  está a ser medido. Os dois contam-se também em separado, porque custam coisas diferentes.
+- **H1, em três respostas e não duas**, pelo intervalo de Wilson a 95% da fração de patches errados parados:
+  confirma-se se o limite **inferior** passar de 50%; fica **refutada** se o limite **superior** não chegar a
+  50%; no meio fica **por responder**, e com cerca de 40 negativos é um resultado provável, não um acidente.
+  (Uma regra do género "mais de metade, com o limite inferior acima de 0" não serve: qualquer deteção não nula
+  passa nela.)
 - **H2 confirma-se** se rejeitar no máximo 10% dos patches certos. Acima de 25%, a revisão não é utilizável sem uma
-  pessoa, e a política `review.when = "always"` passa a ser má ideia.
-- **H3 confirma-se** se a probe mudar o veredicto final em pelo menos 10% dos SUSPECT.
+  pessoa, e a política `review.when = "always"` passa a ser má ideia. O intervalo de Wilson sai ao lado, para se
+  ver quanto do número é ruído.
+- **H3 confirma-se** se a probe mudar o veredicto final em pelo menos 10% dos SUSPECT. Sem probe, um SUSPECT vai
+  sempre para uma pessoa; com probe, só uma que **confirma** muda alguma coisa (passa a rejeição). São esses que
+  se contam.
 - **Um "não significativo" não quer dizer "iguais".** Com cerca de 40 negativos só se veem diferenças grandes.
 - **O que isto decide no código,** escrito antes para não ser decidido à medida do resultado:
   - H1 confirmada e H2 confirmada → `review.acceptance = "block"` passa a ser o valor por omissão, e a política de
@@ -187,8 +196,14 @@ bubblewrap). As tarefas, as versões de Rust e o júri são os do F5, reaproveit
 code/patches.py           # ler um diff e partir uma linha; sem dependências da máquina, lê-se e verifica-se à parte
 code/build_corpus.py      # C1: constrói e filtra os patches, escreve data/corpus.jsonl   [escrito]
 code/run_police.py        # corre orq review sobre cada patch, escreve data/verdicts.jsonl  [escrito]
-code/analyze.py           # data/summary.json                                               [por escrever]
+code/analyze.py           # data/summary.json                                             [escrito]
+code/check_analyze.py     # o analyze contra dados cuja resposta se sabe de cor                [escrito]
 ```
+
+O `analyze.py` importa as estatísticas do `analyze.py` do F5 (McNemar exato, Wilson, Newcombe) em vez de as
+escrever outra vez, para os dois estudos não poderem divergir. O `check_analyze.py` corre-o sobre veredictos
+inventados com contagens escolhidas para a resposta se poder fazer no papel, e verifica as três definições que
+decidem tudo (parar, ter sido perguntado, o que a probe mudou) e as três respostas do H1.
 
 O `run_police.py` entra pelo `Engine.review_branch`, o mesmo ponto do `orq review`, com `run_checks=False`: o gate
 já passou no `build_corpus.py` e correr os testes escondidos aqui seria dar a resposta ao revisor. Escolhe-se a
