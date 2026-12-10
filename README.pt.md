@@ -317,7 +317,9 @@ congelados antes de cada corrida.
 | Controlo de processos, sandbox, sequência de paragem | Construído e testado com o OpenCode real (`f0/test_stop.py`, `f0/test_sandbox.py`) |
 | Escada, advisor, verificações, alterações aos testes, revisão com sonda, commit | Construído; testes de fluxo com modelos falsos (`tests/test_engine.py`) |
 | Gestor de memória, slots, supervisor, CLI, MCP | Construído; testes unitários (`tests/test_units.py`) |
-| Teste ponta a ponta com modelos reais | **Por fazer** |
+| Teste ponta a ponta com modelos reais | Feito: F5, 38 tarefas Rust do SWE-bench Multilingual, 5 braços, nesta máquina (`docs/benchmarks/2026-12-e2e`). Com testes de aceitação escondidos o orq resolveu 38/38; só com o gate, 27/38 (+28,9 pp, p = 0,00098). São os testes escondidos que fazem a diferença |
+| O que a escada, o advisor e a revisão acrescentaram | **Não demonstrado.** A H1 da F5 foi refutada: o orq com testes escondidos (38/38) e um ciclo simples do mesmo executor com os mesmos testes (38/38) ficaram iguais, p = 1,0, diferença 0,0 pp, IC [-9,2; +9,2], e o orq foi 1,23x mais lento tarefa a tarefa (mediana dos rácios por tarefa) e gastou 25 chamadas de cloud contra nenhuma. Com 38 tarefas só uma diferença grande apareceria, mas é agora a escada que tem de se provar |
+| Se o revisor apanha um patch errado | **Por medir.** A F6 está pré-registada e congelada (`docs/benchmarks/2026-12-police`) e ainda não correu. Na F5 o revisor nunca viu um patch errado: os 11 foram todos classificados como risco baixo e saltados, que é o que o `review.require_without_acceptance` passou a evitar |
 | Escolha dos executores | qwen4, depois kat-coder, depois gemma4. É uma escolha do utilizador. A F1 e a F2 não provaram nenhuma diferença (`~/AI_PROJECTS/aqp-results/f1-2026-12-05/`, `f2-2026-12-05/`) |
 | Pesquisa (Perplexity) e geração de planos | **Não construído** (ver `PLANO.md` §3.4 e as fases F3 e F4) |
 | Lições no playbook do AQP | **Não construído**; as falhas ficam como eventos no estado do orq |
