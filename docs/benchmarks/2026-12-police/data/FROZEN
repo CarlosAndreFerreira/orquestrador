@@ -1,0 +1,14 @@
+0a2edf7b13663bb66da6e9448725d175edb02c7f37fa6f7d35c3374e5fb2012e  CRITERIA.pt.md (up to section 11)
+211e830645bc25ef81bace7512c39b80044909323abc6aa27937b586188a4b54  code/patches.py
+8baee53d734da3704a24f83a4411d3212aa95744e4b77ce7a5f76e680d131e7f  code/build_corpus.py
+2d75639eaf3dbd4c3c7399c41468623a27e5708f8ee56f0b753f5bd0cf824d98  code/run_police.py
+4f7d79a6777b1729fe28e6b09a77a6395f868a4331d075bf89e8d9541c0f28fb  code/analyze.py
+92e92633498b005a9763191c68dd712971703bb077d86c6c8914eb4bcfe10a14  code/check_analyze.py
+f1a2d7e55996101f571fcad7741f45be70f9d9c9f0200651ba05b05e09ac871d  code/freeze.py
+658b1087b8710cdbbecb5f555aa8a183cfec3a4edf9679503b412c7f33a8beb1  ../2026-12-e2e/code/common.py
+12b199998fa2b6dade67d82558c46152cadc4565418c8063299682cb99149267  ../2026-12-e2e/code/analyze.py
+d8999914a012c52cef3effb5af5afee20756c0aff2a343352e2fe45e414e14a4  ../2026-12-e2e/data/tasks.json
+de2b043f9c75e5dee9d8364c2528e70ac9075a225d4e1e3fe10bae9ae36db3e6  ../2026-12-e2e/data/controls.jsonl
+orq b738070 or later (an unfinished probe no longer rejects)
+frozen 2026-12-10
+tasks.json matches F5 FROZEN: yes
