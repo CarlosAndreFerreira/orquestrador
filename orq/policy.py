@@ -121,3 +121,58 @@ def harness_changed(cfg: dict, name_status: list[tuple[str, str]]) -> list[str]:
     """Agent configuration files that were added, edited, deleted or renamed. Always tampering: unlike tests,
     an executor has no legitimate reason to change the instructions the next agent will read."""
     return [f"{st} {path}" for st, path in name_status if harness_path(cfg, path)]
+
+
+# A person's decision on a task that stopped
+#
+# A task stops for a person in two different situations, and they are not interchangeable. Either the
+# deterministic checks passed and something unmeasurable stopped it - a reviewer's SUSPECT that no probe
+# confirmed, a probe that ran out of time, no reviewer of another family to ask - or a check itself failed:
+# the gate is red at the base commit, every rung of the ladder failed, an agent would not stop. Only the
+# first kind is a judgement call, and only a judgement call is a person's to overturn upwards. Approving the
+# second kind would put an opinion where a measurement already spoke, which is the one thing this program
+# exists to prevent.
+#
+# Rejecting is not the mirror of approving: a person may reject anything that has a result, a task orq passed
+# included. Refusing work the machine accepted is always safe; accepting work the machine refused is not.
+MEASURED_STAGES = ("base_red", "blocked")       # a check failed, so no decision can change the answer
+
+
+def can_approve(status: str, stage: str, branch: str | None) -> tuple[bool, str]:
+    """May a person approve this task, and if not, why not. The reason is shown to them, so it says what to
+    do instead."""
+    if status in ("pending", "running"):
+        return False, f"the task is still {status}; there is nothing to approve yet"
+    if status in ("approved", "rejected"):
+        return False, f"the task was already {status}"
+    if status == "passed":
+        return False, "the task passed its checks; there is nothing waiting on you"
+    if status == "invalid_acceptance":
+        return False, ("the hidden tests pass on the base commit, so they cannot tell a fix from no fix. "
+                       "That is a measurement, not an opinion: fix the tests and run the plan again")
+    if status == "unsafe_stop":
+        return False, ("an agent did not stop cleanly, so what is on the branch may not be what it ran. "
+                       "Check the processes and run the task again")
+    if status != "needs_human":
+        return False, f"a task that is {status} cannot be approved"
+    if stage in MEASURED_STAGES:
+        why = ("the repository's own gate is red at the base commit" if stage == "base_red"
+               else "every rung of the ladder failed its checks")
+        return False, (f"{why}, so the work is not finished and approving it would not make it so. "
+                       "`orq status` has the output; fix it and run the task again")
+    if stage == "acceptance_review":
+        return False, ("the task never ran: a reviewer doubted the hidden tests before the first round. "
+                       'There is no work to approve. Fix the tests, or set review.acceptance = "warn" '
+                       "and run the plan again")
+    if not branch:
+        return False, "the task left no branch, so there is nothing to look at or approve"
+    return True, ""
+
+
+def can_reject(status: str, stage: str, branch: str | None) -> tuple[bool, str]:
+    """May a person reject this task. Anything with a result may be rejected, including a passed task."""
+    if status in ("pending", "running"):
+        return False, f"the task is still {status}; stop the run with `orq abort` instead"
+    if status in ("approved", "rejected"):
+        return False, f"the task was already {status}"
+    return True, ""

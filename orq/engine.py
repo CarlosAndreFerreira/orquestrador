@@ -2,6 +2,8 @@
 
 Task states: pending -> running -> passed | needs_human | failed | invalid_acceptance | unsafe_stop, or
 pending -> blocked (a task it depends on did not pass, or their results could not be merged).
+A task that stopped for a person ends as approved or rejected once they decide (cli.decide); an
+approved task is never recorded as passed, because nothing checked it but a person.
 Nothing is merged into the user's branches: each passed task is a commit on branch orq/<run>/<task>. A task with
 `depends_on` starts from its dependencies' results, so its branch also holds their commits (stacked branches).
 With `parallel.tasks` > 1, tasks whose dependencies have passed run at the same time, each in its own clone and
