@@ -282,6 +282,77 @@ class EngineTest(unittest.TestCase):
         self.assertEqual([effort(c) for c in captured], ["high", None, "xhigh", None])
         self.assertIn("plan", captured[0])                       # the advisor path is read-only
 
+    def test_a_probe_that_runs_out_of_time_does_not_reject(self):
+        """A SUSPECT is only a rejection when the reviewer's command fails. A command that never finished has
+        failed nothing: before, it rejected the patch and sent the executor back over a probe that did not run,
+        which on a large compiled project is the ordinary case, not an edge one."""
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        cfg["review"]["when"] = "always"
+        cfg["review"]["probe_timeout"] = 1
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        def fake_local(run_id, task, wt, model, prompt, n):
+            (wt / "m.py").write_text("def f():\n    return 2\n")
+            return "exit:0", True
+        def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.ACCEPTANCE_SCHEMA:
+                return CloudResult(True, {"verdict": "VALID", "reasons": []}, "", 1.0)
+            return CloudResult(True, {"verdict": "SUSPECT", "reasons": ["looks wrong"], "probe": "sleep 30"},
+                               "", 1.0)
+        eng.local_round = fake_local
+        orig = cloud.ask_json
+        cloud.ask_json = fake_ask
+        try:
+            st.add_run("r1", str(pf), str(repo))
+            res = eng.run("r1", plan_mod.load(pf, repo), repo)
+        finally:
+            cloud.ask_json = orig
+        self.assertEqual(res["t1"], "needs_human", "an unfinished probe is not a confirmed defect")
+        d = st.tasks("r1")[0]["detail"]
+        self.assertTrue(any("did not finish in 1s" in x for x in d["reasons"]), d["reasons"])
+        self.assertEqual([e["outcome"] for e in st.events("r1") if e["kind"] == "probe"], ["timed_out"])
+
+    def test_a_probe_that_runs_out_of_time_on_the_retry_does_not_fail_the_round(self):
+        """After a confirmed rejection orq runs the same probe again before spending a reviewer call. A re-run
+        that runs out of time has shown nothing, so the round must not fail on it: the reviewer looks instead.
+        The probe below exits 1 while the marker is absent and sleeps once the executor's second round writes
+        it, which is the only way to make one fixed command behave differently on the two runs."""
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        cfg["review"]["when"] = "always"
+        cfg["review"]["probe_timeout"] = 1
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        rounds, reviews = [], []
+        def fake_local(run_id, task, wt, model, prompt, n):
+            rounds.append(n)
+            (wt / "m.py").write_text("def f():\n    return 2\n")
+            if len(rounds) > 1:
+                (wt / "slow").write_text("x")        # from here on the probe hangs instead of failing
+            return "exit:0", True
+        def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.ACCEPTANCE_SCHEMA:
+                return CloudResult(True, {"verdict": "VALID", "reasons": []}, "", 1.0)
+            reviews.append(agent)
+            if len(reviews) == 1:
+                return CloudResult(True, {"verdict": "SUSPECT", "reasons": ["looks wrong"],
+                                          "probe": "[ -f slow ] && sleep 30 || exit 1"}, "", 1.0)
+            return CloudResult(True, {"verdict": "APPROVE", "reasons": ["fixed"], "probe": None}, "", 1.0)
+        eng.local_round = fake_local
+        orig = cloud.ask_json
+        cloud.ask_json = fake_ask
+        try:
+            st.add_run("r1", str(pf), str(repo))
+            res = eng.run("r1", plan_mod.load(pf, repo), repo)
+        finally:
+            cloud.ask_json = orig
+        self.assertEqual([e["outcome"] for e in st.events("r1") if e["kind"] == "probe"],
+                         ["confirmed", "timed_out"])
+        self.assertEqual(len(reviews), 2, "the unfinished re-run must hand over to the reviewer")
+        self.assertEqual(res["t1"], "passed")
+        self.assertEqual(len(rounds), 2, "the round must not fail over a probe that never ran")
+
     def test_reviewer_falls_back_when_quota_is_reached(self):
         tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
         repo, pf, cfg = setup(tmp)

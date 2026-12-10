@@ -605,8 +605,18 @@ class Engine:
             return "approved", reasons + [f"approved by {who}"], tc, ""
         probe = data.get("probe")
         if probe:   # stage 2: confirm the defect by running the probe (sandboxed, no network, on a copy)
-            res = verify.probe(wt, probe, sandboxed=self.sandboxed)
-            self.state.event("probe", run_id, task.id, who, outcome="confirmed" if not res.ok else "not_confirmed")
+            seconds = self.cfg["review"].get("probe_timeout", 120)
+            res = verify.probe(wt, probe, timeout=seconds, sandboxed=self.sandboxed)
+            self.state.event("probe", run_id, task.id, who,
+                             outcome="timed_out" if res.timed_out else
+                             ("confirmed" if not res.ok else "not_confirmed"))
+            if res.timed_out:
+                # A probe that did not finish demonstrates nothing, and on a large compiled project the usual
+                # reason is that building the test binary takes longer than the limit. Rejecting on it would
+                # send the executor back over a command that never ran, so an unfinished probe goes where a
+                # SUSPECT with no probe already goes: to a person.
+                return ("needs_human", reasons + [f"the probe did not finish in {seconds}s, so the defect is "
+                        f"neither confirmed nor ruled out: {probe}", res.output[-1500:]], tc, "")
             if not res.ok:
                 return ("rejected", reasons + [f"probe failed as predicted: {probe}", res.output[-1500:]], tc,
                         probe)
@@ -768,9 +778,13 @@ class Engine:
                 if ok and rejected:
                     # The reviewer's probe failed on the rejected code. Run it again first: if it still fails,
                     # the defect is still there, and no reviewer call is spent to find that out.
-                    res = verify.probe(wt, rejected.probe, sandboxed=self.sandboxed)
-                    st.event("probe", run_id, task.id, outcome="still_fails" if not res.ok else "passes")
-                    if not res.ok:
+                    res = verify.probe(wt, rejected.probe, timeout=cfg["review"].get("probe_timeout", 120),
+                                       sandboxed=self.sandboxed)
+                    st.event("probe", run_id, task.id, outcome="timed_out" if res.timed_out else
+                             ("still_fails" if not res.ok else "passes"))
+                    if not res.ok and not res.timed_out:
+                        # Out of time says nothing about the fix. Let the reviewer look instead of failing the
+                        # round over a command that never ran.
                         ok, stage, out = False, "review", res.output
                 timing = (t_exec - t_round, time.monotonic() - t_exec)
                 if not ok:

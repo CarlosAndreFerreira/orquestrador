@@ -69,6 +69,10 @@ DEFAULTS: dict = {
         # round; "never" does not ask. Default "warn": the verdict is unproven, so it informs a person instead
         # of deciding. It sends the hidden tests to that reviewer's provider (see Security in the README).
         "acceptance": "warn",           # warn | block | never
+        # Seconds a reviewer's probe may take. A probe is usually one test command, but on a large compiled
+        # project building the test binary alone can take longer than this, and a probe that does not finish
+        # proves nothing: the task then goes to a person, it is not rejected.
+        "probe_timeout": 120,
         "models": {"agy": "gemini-4-neon-medium", "claude": "opus"},   # stage 1 reviewer model per agent
         "max_lines": 300,                # more changed lines than this = high risk
         "retry_rejected": 1,             # a rejection confirmed by its probe goes back to the executor this often

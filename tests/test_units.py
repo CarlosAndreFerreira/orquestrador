@@ -337,6 +337,19 @@ class VerifyTest(unittest.TestCase):
         self.assertTrue(verify.gate(self.repo, ["python3 -m unittest discover -s tests"], sandboxed=sb).ok)
         self.assertFalse(verify.gate(self.repo, ["false"], sandboxed=sb).ok)
 
+    def test_a_check_that_runs_out_of_time_is_not_a_failure(self):
+        # A command that did not finish says nothing about the code. Check could not tell the two apart, so a
+        # probe that ran out of time rejected the patch exactly like one that failed.
+        slow = verify.probe(self.repo, "sleep 5", timeout=1, sandboxed=False)
+        self.assertFalse(slow.ok)
+        self.assertTrue(slow.timed_out)
+        failed = verify.probe(self.repo, "false", timeout=10, sandboxed=False)
+        self.assertFalse(failed.ok)
+        self.assertFalse(failed.timed_out, "a command that failed is not a command that ran out of time")
+        passed = verify.probe(self.repo, "true", timeout=10, sandboxed=False)
+        self.assertTrue(passed.ok)
+        self.assertFalse(passed.timed_out)
+
     def test_acceptance_must_fail_on_base_and_never_enters_worktree(self):
         sb = sandbox.available()
         self.assertTrue(verify.acceptance_fails_on_base(self.repo, "HEAD", self.acc, self.cmd, sandboxed=sb).ok)

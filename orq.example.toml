@@ -66,6 +66,9 @@ require_without_acceptance = true
 # "block" stops an INVALID task as needs_human before it spends a round; "never" does not ask. This sends the
 # hidden tests to that reviewer's provider.
 acceptance = "warn"            # warn | block | never
+# Seconds a reviewer's probe may take. A probe that does not finish proves nothing: the task goes to a person,
+# it is not rejected. Raise it on a large compiled project, where building the test binary is most of the time.
+probe_timeout = 120
 max_lines = 300
 protected = ["tests/", "test/", "gate.json"]
 # Agent configuration an executor may never add, edit or delete (it is put back before the next agent runs).
