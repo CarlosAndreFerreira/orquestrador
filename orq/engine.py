@@ -206,6 +206,27 @@ def compile_errors(output: str, limit: int = 5, width: int = 200) -> list[str]:
     return [ln[:width] for ln in dict.fromkeys(lines)][:limit]
 
 
+def acceptance_files(tests_dir: Path, max_files: int = 20, max_chars: int = 20000) -> str:
+    """The hidden test files as text, for the reviewer that reads them against the requirement. They live
+    outside the repository and outside the sandbox, so they have to travel in the prompt."""
+    out: list[str] = []
+    total = 0
+    for p in sorted(tests_dir.rglob("*")):
+        if len(out) >= max_files or total >= max_chars:
+            break
+        if not p.is_file() or p.is_symlink():
+            continue
+        try:
+            body = p.read_text(errors="replace")[:max_chars - total]
+        except OSError:
+            continue
+        if not body.strip():
+            continue
+        total += len(body)
+        out.append(f"--- {p.relative_to(tests_dir).as_posix()} ---\n{body}")
+    return "\n".join(out)
+
+
 def test_changes_need_a_person(test_changes: str, declared: bool) -> bool:
     """After an approving review, do edits to existing tests still need a person? Yes when the reviewer found them
     to be a judgement call or a weakening, and when the executor declared them and no reviewer classified them.
@@ -294,7 +315,8 @@ class Engine:
         return [p for _, p in changed]
 
     # ---------------------------------------------------------------- one check of the current worktree
-    def check(self, task: Task, wt: Path, base: str, declared: list[str] | tuple = ()) -> tuple[bool, str, str]:
+    def check(self, task: Task, wt: Path, base: str, declared: list[str] | tuple = (),
+              evidence: list[str] | None = None) -> tuple[bool, str, str]:
         harness = [f"{st.rstrip('!')} {path}" for st, path in self.harness_changes(wt, base)]
         if harness:
             return False, "tampering", ("Agent configuration files were changed (not allowed; they were put back): "
@@ -312,15 +334,24 @@ class Engine:
         if bad:
             return False, "tampering", "Protected files were deleted or renamed: " + ", ".join(bad)
         edited = policy.modified_protected(self.cfg, pairs)
-        if edited and not declared:
-            # A declared test change is allowed through, and finish() hands the result to a person.
+        if edited:
+            # Run the tests as they were written, even when the executor declared the change. A declaration used
+            # to switch this check off, so the agent's own claim replaced the only deterministic statement there
+            # is about an edited test, and nothing but a reviewer's opinion was left. The declaration now decides
+            # what the failure means, not whether it is measured: undeclared it is tampering; declared it is
+            # evidence that finish() gives the reviewer and, unless the requirement forces the change, a person.
             o = verify.original_tests_pass(wt, base, edited, task.gate, sandboxed=self.sandboxed)
             if not o.ok:
-                return False, "tampering", ("Protected files were changed and the code fails their original "
-                                            "version: " + ", ".join(edited) + ". If the task deliberately changes "
-                                            "what such a test checks, keep the change minimal and declare it "
-                                            f"(TEST-CHANGED in {NOTE_FILE}); otherwise fix the code instead.\n"
-                                            + o.output[-1500:])
+                if not declared:
+                    return False, "tampering", ("Protected files were changed and the code fails their original "
+                                                "version: " + ", ".join(edited) + ". If the task deliberately "
+                                                "changes what such a test checks, keep the change minimal and "
+                                                f"declare it (TEST-CHANGED in {NOTE_FILE}); otherwise fix the "
+                                                "code instead.\n" + o.output[-1500:])
+                if evidence is not None:
+                    evidence.append("the base version of " + ", ".join(edited) + " was restored and the gate then "
+                                    "FAILED, so the new code does not satisfy those tests as they were "
+                                    "written:\n" + o.output[-1500:])
         return True, "passed", ""
 
     def test_edits(self, wt: Path, base: str) -> list[str]:
@@ -465,8 +496,66 @@ class Engine:
         return None
 
     # ---------------------------------------------------------------- review (the police)
+    def ask_reviewer(self, run_id: str, task_id: str, kind: str, prompt: str, schema: dict, cwd: Path,
+                     author: str) -> tuple[str, dict | None, list[str]]:
+        """Ask the first reviewer that is not of `author`'s family, is not down and is within its budget.
+        Returns (who, answer, notes); answer is None when no reviewer gave one."""
+        notes: list[str] = []
+        for who in policy.reviewers(self.cfg, author):
+            if who in self.down:
+                notes.append(f"{who} skipped: unavailable earlier in this run ({self.down[who]})")
+                continue
+            if not policy.within_budget(self.cfg, who, self.state.calls_today(who)):
+                notes.append(f"{who} skipped: daily budget used")
+                continue
+            model = self.cfg["review"].get("models", {}).get(who, "")
+            r = cloud.ask_json(who, prompt, schema, model, cwd, read_only_tools=True, sandboxed=self.sandboxed)
+            self.state.event(kind, run_id, task_id, who, model, r.tokens_in, r.tokens_out, r.seconds,
+                             (r.data or {}).get("verdict", "error"), error=r.error[:300])
+            if r.ok and r.data:
+                return who, r.data, notes
+            notes.append(f"reviewer {who} gave no verdict: {r.error[:200]}")
+            if cloud.unavailable(r.error):
+                self.down[who] = r.error[:120]
+        return "", None, notes
+
+    def check_acceptance(self, run_id: str, task: Task, wt: Path, base_output: str) -> tuple[str, list[str]]:
+        """The second control the plan asks for on the hidden tests: they must fail on the base commit, and a
+        model of another family than the local executor must find that they test what the requirement says. A
+        wrong acceptance test is as bad as wrong code, and until now nothing read it.
+
+        The verdict never decides alone: with review.acceptance = "warn" it is recorded for a person, and with
+        "block" it sends the task to a person before it spends a round. It never fails a task by itself.
+        """
+        mode = self.cfg["review"].get("acceptance", "warn")
+        if mode == "never" or not task.acceptance_dir:
+            return "not_reviewed", []
+        files = acceptance_files(task.acceptance_dir)
+        if not files:
+            return "not_reviewed", ["the acceptance directory holds no readable file"]
+        prompt = (
+            "You are checking the hidden acceptance tests of a coding task, before any code is written. The "
+            "executor never sees them, and orq accepts the task only when they pass, so a wrong test here is as "
+            "bad as wrong code. Do NOT run shell commands or tests: you cannot, and trying ends the review.\n"
+            "Answer INVALID only for a concrete defect: a test that contradicts the requirement, one that can "
+            "never pass whatever the code does, or one that asserts nothing. Missing coverage is NOT a defect "
+            "here, and neither is style: do not ask for more tests. Otherwise answer VALID.\n\n"
+            f"Requirement: {task.goal}\nCriteria:\n" + "\n".join(f"- {c}" for c in task.criteria) +
+            f"\n\nCommand that runs them: {task.acceptance_cmd}\n\nThe tests:\n{files}\n\n"
+            "orq already ran them on the base commit, before the task, and they failed there as they must. "
+            f"That output:\n{base_output[-4000:]}\n")
+        author = self.cfg["executor"].get("primary", "")
+        who, data, notes = self.ask_reviewer(run_id, task.id, "acceptance_review", prompt,
+                                             cloud.ACCEPTANCE_SCHEMA, wt, author)
+        if data is None:
+            return "not_reviewed", notes
+        verdict = data.get("verdict") if data.get("verdict") in ("VALID", "INVALID") else "not_reviewed"
+        reasons = notes + list(data.get("reasons") or [])
+        return verdict, (reasons + [f"judged {verdict} by {who}"] if verdict != "not_reviewed" else reasons)
+
     def review(self, run_id: str, task: Task, wt: Path, base: str, author: str,
-               test_notes: list[str] | tuple = ()) -> tuple[str, list[str], str, str]:
+               test_notes: list[str] | tuple = (),
+               evidence: list[str] | tuple = ()) -> tuple[str, list[str], str, str]:
         """(verdict, reasons, test_changes, probe). probe is the reviewer's command that failed as predicted
         (only with "rejected"), so the next round can run it again. test_changes is the reviewer's class of the
         edits to existing tests ("required_by_task", "judgement", "weakened"), or "" when there were none or it
@@ -475,9 +564,18 @@ class Engine:
         _l, _p, patch = verify.diff_stats(wt, base)
         # Reviewers run read-only: a reviewer that tries a shell command is blocked and agy then ends with no
         # verdict (seen 2026-12-01). orq already ran the gate and the hidden tests; the diff is in the prompt.
+        # What already held the change up decides how hard the reviewer must look: with no hidden acceptance
+        # tests the gate is the only check there was, and a gate can be weak (F5: 11 of 38 wrong patches passed a
+        # compile-only gate). Telling the reviewer that hidden tests passed when there are none would make it
+        # least careful exactly where it matters most.
+        checked = ("The gate and hidden acceptance tests already passed."
+                   if task.acceptance_dir else
+                   "The gate passed. This task has NO hidden acceptance tests, so the gate was the only check: "
+                   "judge whether the change really meets the requirement, not only whether it builds and the "
+                   "visible tests are green.")
         prompt = (f"You are a read-only code reviewer. Do NOT run shell commands or tests: you cannot, and trying "
                   f"ends the review. Read repository files with your file tools if you need context; the diff is "
-                  f"below. The gate and hidden acceptance tests already passed.\n"
+                  f"below. {checked}\n"
                   f"Answer SUSPECT only for a concrete defect, and then give a shell command that fails because "
                   f"of it (probe). Otherwise APPROVE.\n\nRequirement: {task.goal}\nCriteria:\n" +
                   "\n".join(f"- {c}" for c in task.criteria) +
@@ -489,38 +587,36 @@ class Engine:
                    "no longer holds (a person must confirm this);\n"
                    "- \"weakened\": the test now checks less than before without the requirement asking for it "
                    "(a concrete defect).\n" if test_notes else "") +
+                  ("\nWhat orq already measured (a run, not an opinion):\n" +
+                   "\n".join(f"- {e}" for e in evidence) +
+                   "\nThe new code fails those tests as they were written. Classify the change "
+                   "\"required_by_task\" only if the requirement itself states the new expectation; otherwise it "
+                   "is \"judgement\" or \"weakened\".\n" if evidence else "") +
                   f"\n\nDiff against {base[:12]}:\n{patch[-20000:]}\n")
-        notes = []
-        for who in policy.reviewers(self.cfg, author):          # never the author's family; next one if unavailable
-            if who in self.down:
-                notes.append(f"{who} skipped: unavailable earlier in this run ({self.down[who]})")
-                continue
-            if not policy.within_budget(self.cfg, who, self.state.calls_today(who)):
-                notes.append(f"{who} skipped: daily budget used")
-                continue
-            model = self.cfg["review"].get("models", {}).get(who, "")
-            r = cloud.ask_json(who, prompt, cloud.VERDICT_SCHEMA, model, wt, read_only_tools=True,
-                               sandboxed=self.sandboxed)
-            self.state.event("review", run_id, task.id, who, model, r.tokens_in, r.tokens_out, r.seconds,
-                             (r.data or {}).get("verdict", "error"), error=r.error[:300])
-            if r.ok and r.data:
-                break
-            notes.append(f"reviewer {who} gave no verdict: {r.error[:200]}")
-            if cloud.unavailable(r.error):
-                self.down[who] = r.error[:120]
-        else:
+        who, data, notes = self.ask_reviewer(run_id, task.id, "review", prompt, cloud.VERDICT_SCHEMA, wt, author)
+        if data is None:
             return "needs_human", notes or ["no reviewer of another family is configured"], "", ""
-        reasons = notes + list(r.data.get("reasons") or [])
-        tc = r.data.get("test_changes") or ""
+        reasons = notes + list(data.get("reasons") or [])
+        tc = data.get("test_changes") or ""
         tc = tc if test_notes and tc in ("required_by_task", "judgement", "weakened") else ""
         if tc:
             reasons.append(f"test changes judged {tc} by {who}")
-        if r.data["verdict"] == "APPROVE":
+        if data["verdict"] == "APPROVE":
             return "approved", reasons + [f"approved by {who}"], tc, ""
-        probe = r.data.get("probe")
+        probe = data.get("probe")
         if probe:   # stage 2: confirm the defect by running the probe (sandboxed, no network, on a copy)
-            res = verify.probe(wt, probe, sandboxed=self.sandboxed)
-            self.state.event("probe", run_id, task.id, who, outcome="confirmed" if not res.ok else "not_confirmed")
+            seconds = self.cfg["review"].get("probe_timeout", 120)
+            res = verify.probe(wt, probe, timeout=seconds, sandboxed=self.sandboxed)
+            self.state.event("probe", run_id, task.id, who,
+                             outcome="timed_out" if res.timed_out else
+                             ("confirmed" if not res.ok else "not_confirmed"))
+            if res.timed_out:
+                # A probe that did not finish demonstrates nothing, and on a large compiled project the usual
+                # reason is that building the test binary takes longer than the limit. Rejecting on it would
+                # send the executor back over a command that never ran, so an unfinished probe goes where a
+                # SUSPECT with no probe already goes: to a person.
+                return ("needs_human", reasons + [f"the probe did not finish in {seconds}s, so the defect is "
+                        f"neither confirmed nor ruled out: {probe}", res.output[-1500:]], tc, "")
             if not res.ok:
                 return ("rejected", reasons + [f"probe failed as predicted: {probe}", res.output[-1500:]], tc,
                         probe)
@@ -600,6 +696,7 @@ class Engine:
                 st.set_task(run_id, task.id, "blocked", depends_on=task.depends_on, reason=str(e))
                 self.cleanup(repo, wt)
                 return "blocked"
+        acc_verdict, acc_reasons = "not_reviewed", []
         if task.acceptance_dir:
             # Checked in the clone: a merged base exists only there.
             c = verify.acceptance_fails_on_base(wt, base, task.acceptance_dir, task.acceptance_cmd, self.sandboxed,
@@ -608,8 +705,17 @@ class Engine:
                 st.set_task(run_id, task.id, "invalid_acceptance", reason="acceptance tests pass on the base commit")
                 self.cleanup(repo, wt)
                 return "invalid_acceptance"
+            acc_verdict, acc_reasons = self.check_acceptance(run_id, task, wt, c.output)
+            if acc_verdict == "INVALID" and cfg["review"].get("acceptance") == "block":
+                st.set_task(run_id, task.id, "needs_human", stage="acceptance_review",
+                            acceptance_review=acc_verdict, acceptance_review_reasons=acc_reasons,
+                            reason="a reviewer of another family doubts the hidden tests: "
+                                   + "; ".join(acc_reasons)[:1400])
+                self.cleanup(repo, wt)
+                return "needs_human"
         st.set_task(run_id, task.id, "running", branch=branch, worktree=str(wt), base=base,
-                    depends_on=task.depends_on)
+                    depends_on=task.depends_on, acceptance_review=acc_verdict,
+                    acceptance_review_reasons=acc_reasons)
         history, hint, handoff, author, escalated, n = [], None, None, None, False, 0
         last_handoff = None
         attempts: list[tuple[str, tuple]] = []   # (line for the prompt, failure signature)
@@ -666,14 +772,19 @@ class Engine:
                              blocked=note.blocked, tests=note.tests)
                     if note.tests:
                         declared = note.tests
-                ok, stage, out = self.check(task, wt, base, declared)
+                evidence: list[str] = []
+                ok, stage, out = self.check(task, wt, base, declared, evidence)
                 st.event("check", run_id, task.id, outcome=stage)
                 if ok and rejected:
                     # The reviewer's probe failed on the rejected code. Run it again first: if it still fails,
                     # the defect is still there, and no reviewer call is spent to find that out.
-                    res = verify.probe(wt, rejected.probe, sandboxed=self.sandboxed)
-                    st.event("probe", run_id, task.id, outcome="still_fails" if not res.ok else "passes")
-                    if not res.ok:
+                    res = verify.probe(wt, rejected.probe, timeout=cfg["review"].get("probe_timeout", 120),
+                                       sandboxed=self.sandboxed)
+                    st.event("probe", run_id, task.id, outcome="timed_out" if res.timed_out else
+                             ("still_fails" if not res.ok else "passes"))
+                    if not res.ok and not res.timed_out:
+                        # Out of time says nothing about the fix. Let the reviewer look instead of failing the
+                        # round over a command that never ran.
                         ok, stage, out = False, "review", res.output
                 timing = (t_exec - t_round, time.monotonic() - t_exec)
                 if not ok:
@@ -681,7 +792,8 @@ class Engine:
                                    attempts, timing)
                 if ok:      # a BLOCKED claim with a passing check is ignored: the work is done
                     done = self.finish(run_id, plan, task, wt, repo, base, author, escalated, declared,
-                                       rejected_before=rejected is not None, retry=retries > 0)
+                                       rejected_before=rejected is not None, retry=retries > 0,
+                                       evidence=evidence)
                     # Logged after the review: checks that passed but a reviewer rejected are not a success.
                     review = "rejected" if not isinstance(done, str) else self.task_detail(run_id, task.id).get(
                         "review", "")
@@ -750,7 +862,8 @@ class Engine:
         self.fetch_branch(repo, wt, branch)
 
     def finish(self, run_id, plan, task, wt, repo, base, author, escalated, declared=(),
-               rejected_before: bool = False, retry: bool = False) -> str | Rejection:
+               rejected_before: bool = False, retry: bool = False,
+               evidence: list[str] | tuple = ()) -> str | Rejection:
         """Review (if needed), commit and record a task whose checks passed. With retry, a rejection confirmed by
         its probe is returned instead of failing the task, so the caller can give it to the executor; a task that
         was rejected before is always reviewed again, whatever its risk."""
@@ -760,18 +873,19 @@ class Engine:
         notes = ([f"declared by the executor: {d}" for d in declared] +
                  [f"edited existing test code: {e}" for e in edits[:20]])
         verdict, reasons, tc = "not_reviewed", [], ""
-        if policy.needs_review(self.cfg, level, escalated) or edits or rejected_before:
+        if (policy.needs_review(self.cfg, level, escalated, task.acceptance_dir is not None)
+                or edits or rejected_before or evidence):
             verdict, reasons, tc, probe = self.review(run_id, task, wt, base, author,
-                                                      test_notes=notes if edits else ())
+                                                      test_notes=notes if edits else (), evidence=evidence)
             if verdict == "rejected" and retry:
                 return Rejection(reasons, probe)
         status = {"approved": "passed", "not_reviewed": "passed", "rejected": "failed"}.get(verdict, "needs_human")
-        if edits and status == "passed" and test_changes_need_a_person(tc, bool(declared)):
+        if (edits or evidence) and status == "passed" and test_changes_need_a_person(tc, bool(declared)):
             # The old expectation was dropped on someone's judgement, not because the requirement says so: a
             # specification decision, so a person confirms it (AQP tdd-loop: "If a test is wrong, say why and ask").
             # Changes the requirement itself forces (an API rename, a stated new result) only need the reviewer.
             status = "needs_human"
-            reasons = reasons + ["existing tests changed on purpose; confirm:"] + notes
+            reasons = reasons + ["existing tests changed on purpose; confirm:"] + notes + list(evidence)
         elif declared and not edits:
             reasons = reasons + ["TEST-CHANGED was declared but no existing test code changed: ignored"]
         if status != "failed":
@@ -784,7 +898,8 @@ class Engine:
             branch = f"orq/{run_id}/{task.id}"
             self.fetch_branch(repo, wt, branch)
         self.state.set_task(run_id, task.id, status, author=author, risk=level, review=verdict, reasons=reasons,
-                            lines=lines, test_edits=edits[:20], declared=list(declared), test_changes=tc)
+                            lines=lines, test_edits=edits[:20], declared=list(declared), test_changes=tc,
+                            original_tests_failed=bool(evidence))
         self.cleanup(repo, wt, keep=status == "failed")
         return status
 
@@ -798,17 +913,21 @@ class Engine:
         self.workspace(repo, wt, head_sha, f"orq-review/{task.id}")
         try:
             out: dict = {"review_id": review_id, "base": base_sha[:12], "head": head_sha[:12], "author": author}
+            evidence: list[str] = []
             if run_checks:
                 # Test edits made outside orq are a person's decision: they go to the reviewer (below) instead of
                 # failing the original-test check, which guards against executors.
-                ok, stage, msg = self.check(task, wt, base_sha, declared=("change made outside orq",))
+                ok, stage, msg = self.check(task, wt, base_sha, declared=("change made outside orq",),
+                                            evidence=evidence)
                 out["checks"] = "passed" if ok else f"{stage} failed"
                 if not ok:
                     out["check_output"] = msg[-2000:]
             edits = self.test_edits(wt, base_sha)
             verdict, reasons, tc, _probe = self.review(review_id, task, wt, base_sha, author,
-                                               test_notes=[f"edited existing test code: {e}" for e in edits[:20]])
-            out.update(verdict=verdict, reasons=reasons, test_edits=edits[:20], test_changes=tc)
+                                               test_notes=[f"edited existing test code: {e}" for e in edits[:20]],
+                                               evidence=evidence)
+            out.update(verdict=verdict, reasons=reasons, test_edits=edits[:20], test_changes=tc,
+                       original_tests_failed=bool(evidence))
             return out
         finally:
             self.cleanup(repo, wt)
@@ -908,8 +1027,13 @@ def render_report(state: State, run_id: str, plan: Plan, base: str) -> str:
         start = ", ".join(d["depends_on"]) if d.get("depends_on") else "base"
         lines.append(f"| {t['task_id']} | {t['status']} | {t['author'] or ''} | {d.get('risk', '')} | "
                      f"{d.get('review', '')} | {start} | `{t['branch'] or ''}` |")
+    doubted = [t["task_id"] for t in state.tasks(run_id) if t["detail"].get("acceptance_review") == "INVALID"]
+    if doubted:
+        lines += ["", "A reviewer of another family doubts the hidden tests of: " + ", ".join(doubted) +
+                      ". `orq status` has the reasons; read them before you merge."]
     ev = state.events(run_id)
     tin, tout = sum(e["tokens_in"] for e in ev), sum(e["tokens_out"] for e in ev)
+    cloud_kinds = ("advisor", "cloud_round", "review", "acceptance_review")
     lines += ["", f"Events: {len(ev)}. Tokens in/out: {tin}/{tout}. "
-                  f"Cloud calls: {sum(e['kind'] in ('advisor', 'cloud_round', 'review') for e in ev)}."]
+                  f"Cloud calls: {sum(e['kind'] in cloud_kinds for e in ev)}."]
     return "\n".join(lines)

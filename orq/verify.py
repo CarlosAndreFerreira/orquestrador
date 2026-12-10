@@ -23,6 +23,9 @@ from orq import proc, sandbox
 class Check:
     ok: bool
     output: str
+    # The command ran out of time. It is not the same as failing: a check that did not finish says nothing
+    # about the code, and a caller that treats it as a failure is reading the clock, not the change.
+    timed_out: bool = False
 
 
 def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool, ro: tuple = (),
@@ -35,7 +38,7 @@ def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool,
         r = proc.run(cmd, cwd=cwd, timeout=timeout)
         outs.append(f"$ {c}\n{r.output.strip()}\n[{r.status}]")
         if not r.ok:
-            return Check(False, "\n".join(outs))
+            return Check(False, "\n".join(outs), timed_out=r.status == "timeout")
     return Check(True, "\n".join(outs))
 
 

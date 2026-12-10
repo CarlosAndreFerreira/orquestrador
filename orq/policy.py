@@ -59,9 +59,20 @@ def risk(cfg: dict, changed_lines: int, paths: list[str]) -> str:
     return "low"
 
 
-def needs_review(cfg: dict, risk_level: str, escalated: bool) -> bool:
-    when = cfg["review"]["when"]
-    return when == "always" or (when == "high_risk" and (risk_level == "high" or escalated))
+def needs_review(cfg: dict, risk_level: str, escalated: bool, has_acceptance: bool = True) -> bool:
+    """A task without hidden acceptance tests is verified by its gate alone, and a gate can be weak: in F5
+    (2026-12-09) the gate was `cargo build --all-targets`, orq reported `passed` on 38 of 38 tasks, the judge
+    failed 11 of them, and the risk rule rated every one of those 11 low, so not one reached a reviewer. Such a
+    task is therefore reviewed whatever its risk, unless review.require_without_acceptance is false.
+    `when = "never"` still means never: turning review off must turn it off."""
+    r = cfg["review"]
+    when = r["when"]
+    if when == "never":
+        return False
+    if when == "always":
+        return True
+    unverified = not has_acceptance and r.get("require_without_acceptance", True)
+    return when == "high_risk" and (risk_level == "high" or escalated or unverified)
 
 
 def within_budget(cfg: dict, agent: str, used_today: int) -> bool:

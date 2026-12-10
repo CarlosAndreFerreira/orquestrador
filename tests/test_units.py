@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from orq import config, mcp, plan, policy, proc, sandbox, verify
+from orq import cloud, config, mcp, plan, policy, proc, sandbox, verify
 from orq.opencode import LoopDetector, tool_calls
 from orq.resources import GIB, MemoryManager
 
@@ -64,6 +64,29 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy.risk(CFG, 999, ["a.py"]), "high")
         self.assertFalse(policy.needs_review(CFG, "low", escalated=False))
         self.assertTrue(policy.needs_review(CFG, "low", escalated=True))
+
+    def test_a_task_without_hidden_tests_is_reviewed(self):
+        # F5, 2026-12-09: with a compile-only gate, 11 of 38 patches orq called `passed` were wrong, and the risk
+        # rule rated every one of them low, so not one reached a reviewer.
+        self.assertFalse(policy.needs_review(CFG, "low", False, has_acceptance=True))
+        self.assertTrue(policy.needs_review(CFG, "low", False, has_acceptance=False))
+        off = copy.deepcopy(CFG)
+        off["review"]["require_without_acceptance"] = False
+        self.assertFalse(policy.needs_review(off, "low", False, has_acceptance=False))
+        never = copy.deepcopy(CFG)
+        never["review"]["when"] = "never"
+        self.assertFalse(policy.needs_review(never, "high", True, has_acceptance=False), "never means never")
+        always = copy.deepcopy(CFG)
+        always["review"]["when"] = "always"
+        self.assertTrue(policy.needs_review(always, "low", False, has_acceptance=True))
+
+    def test_a_missing_tool_does_not_raise(self):
+        # claude and agy are optional (doctor, README). Before, Popen's FileNotFoundError came out of
+        # cloud.ask_json and ended the task; now the agent is marked down and the next one is asked.
+        r = proc.run(["orq-no-such-tool-39f1", "--help"], timeout=5)
+        self.assertFalse(r.ok)
+        self.assertIn("cannot run orq-no-such-tool-39f1", r.output)
+        self.assertTrue(cloud.unavailable(r.output))
 
     def test_tampering_rules(self):
         self.assertEqual(policy.tampered(CFG, [("A", "tests/test_new.py"), ("M", "src/x.py")]), [])
@@ -313,6 +336,19 @@ class VerifyTest(unittest.TestCase):
         sb = sandbox.available()
         self.assertTrue(verify.gate(self.repo, ["python3 -m unittest discover -s tests"], sandboxed=sb).ok)
         self.assertFalse(verify.gate(self.repo, ["false"], sandboxed=sb).ok)
+
+    def test_a_check_that_runs_out_of_time_is_not_a_failure(self):
+        # A command that did not finish says nothing about the code. Check could not tell the two apart, so a
+        # probe that ran out of time rejected the patch exactly like one that failed.
+        slow = verify.probe(self.repo, "sleep 5", timeout=1, sandboxed=False)
+        self.assertFalse(slow.ok)
+        self.assertTrue(slow.timed_out)
+        failed = verify.probe(self.repo, "false", timeout=10, sandboxed=False)
+        self.assertFalse(failed.ok)
+        self.assertFalse(failed.timed_out, "a command that failed is not a command that ran out of time")
+        passed = verify.probe(self.repo, "true", timeout=10, sandboxed=False)
+        self.assertTrue(passed.ok)
+        self.assertFalse(passed.timed_out)
 
     def test_acceptance_must_fail_on_base_and_never_enters_worktree(self):
         sb = sandbox.available()

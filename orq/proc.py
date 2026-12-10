@@ -81,8 +81,14 @@ def run(cmd: list[str], cwd: Path | None = None, stdin: str | None = None, timeo
         env: dict | None = None) -> Result:
     """Run a command in a new process group; on timeout or exit, stop the whole group."""
     t0 = time.time()
-    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        p = subprocess.Popen(cmd, cwd=cwd, env=env,
+                             stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as e:
+        # The tool is not installed (claude and agy are optional) or cannot be executed. A caller that cannot
+        # run its command is not a caller that should end the run.
+        return Result(f"error: {e}", f"cannot run {cmd[0]}: {e}", round(time.time() - t0, 1), False)
     pgid = os.getpgid(p.pid)
     try:
         out, _ = p.communicate(stdin.encode() if stdin is not None else None, timeout=timeout)

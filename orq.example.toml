@@ -57,6 +57,18 @@ fresh = true
 
 [review]
 when = "high_risk"             # always | high_risk | never   (escalated tasks count as high risk)
+# With "high_risk": also review a task that has no hidden acceptance tests, whatever its risk. Its gate is then
+# the only check, and a weak gate passes wrong code silently (F5: 11 of 38 wrong patches, all rated low risk,
+# none reviewed). false keeps the earlier behaviour.
+require_without_acceptance = true
+# The second control on the hidden tests: a model of another family than the local executor reads them against
+# the requirement before the first round. "warn" records the verdict in the task and the report and runs anyway;
+# "block" stops an INVALID task as needs_human before it spends a round; "never" does not ask. This sends the
+# hidden tests to that reviewer's provider.
+acceptance = "warn"            # warn | block | never
+# Seconds a reviewer's probe may take. A probe that does not finish proves nothing: the task goes to a person,
+# it is not rejected. Raise it on a large compiled project, where building the test binary is most of the time.
+probe_timeout = 120
 max_lines = 300
 protected = ["tests/", "test/", "gate.json"]
 # Agent configuration an executor may never add, edit or delete (it is put back before the next agent runs).

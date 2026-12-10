@@ -97,7 +97,8 @@ class State:
     def calls_today(self, agent: str) -> int:
         start = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
         return self.db.execute("SELECT COUNT(*) FROM events WHERE agent=? AND ts>=? AND kind IN "
-                               "('advisor','cloud_round','review')", (agent, start)).fetchone()[0]
+                               "('advisor','cloud_round','review','acceptance_review')",
+                               (agent, start)).fetchone()[0]
 
     @_locked
     def events(self, run_id: str) -> list[dict]:
@@ -107,8 +108,8 @@ class State:
     def cloud_calls(self, run_id: str, task_id: str) -> int:
         """Cloud calls actually made for a task (advisor, review, cloud rung); budget skips do not count."""
         return self.db.execute("SELECT COUNT(*) FROM events WHERE run_id=? AND task_id=? AND kind IN "
-                               "('advisor','cloud_round','review') AND COALESCE(outcome,'') NOT LIKE 'skipped%'",
-                               (run_id, task_id)).fetchone()[0]
+                               "('advisor','cloud_round','review','acceptance_review') AND "
+                               "COALESCE(outcome,'') NOT LIKE 'skipped%'", (run_id, task_id)).fetchone()[0]
 
     @_locked
     def all_events(self, kinds: tuple[str, ...]) -> list[dict]:

@@ -23,7 +23,9 @@ These rules come from measurements on this machine on 2026-12-01 (`~/AI_PROJECTS
 | A timeout killed the agent client, but its server kept editing the workspace. A background service later resumed old sessions. | Each round runs in **its own process group** against a **private OpenCode server**. After each round, orq kills the group, interrupts the session through the API, and waits until nothing changes. |
 | A local model called the gate again and again after it had passed. | A **supervisor** stops a round on a repeated tool call or when the agent is idle. Cloud rungs (Claude, agy) run with `stream-json`, so the same rules apply to them, plus a stop when the CLI sends no event for `stall_s` seconds. The raw events of each cloud round are kept next to the task clone (`*.ndjson`). |
 | A Claude sub-call with the user's MCP servers loaded used ~110k tokens. Without them it used ~6k. | Advisor and reviewer calls run with **no MCP servers** and only read-only tools (plan mode): ~67–78k tokens measured for a Claude review, ~124k for an agy advice. So the advisor runs only when the local model is stuck, and review only on risky or escalated tasks, within a daily budget. |
-| Text-only reviewers reject fewer than half of the wrong patches. | Review is a **second line, not the first**. A SUSPECT verdict must come with a probe command. orq runs the probe, and only a probe that fails rejects the patch. A confirmed rejection goes back to the executor once (`review.retry_rejected`, default 1): orq first runs the same probe again, and then a reviewer always checks the fix. |
+| Text-only reviewers reject fewer than half of the wrong patches. | Review is a **second line, not the first**. A SUSPECT verdict must come with a probe command. orq runs the probe, and only a probe that fails rejects the patch. A probe that runs out of time (`review.probe_timeout`, 120 s) rejects nothing: it demonstrated nothing, so the task goes to a person instead of the executor. A confirmed rejection goes back to the executor once (`review.retry_rejected`, default 1): orq first runs the same probe again, and then a reviewer always checks the fix. |
+| With a compile-only gate and no hidden tests (F5, 2026-12-09), orq reported `passed` on 38 of 38 tasks and the judge failed 11 of them. The risk rule rated all 11 low, so not one was reviewed. | A task with **no hidden acceptance tests** is reviewed whatever its risk (`review.require_without_acceptance`, default on). Its gate is then the only check, and orq cannot tell how strong that gate is. |
+| A `TEST-CHANGED` line used to switch off the one deterministic check on an edited test, leaving only a reviewer's opinion. | The original version of an edited test **always runs**. Undeclared, a failure is tampering, as before. Declared, it is evidence: the reviewer is told the new code fails those tests as written, and a change the requirement does not force goes to a person. |
 
 ## How it works
 
@@ -57,6 +59,16 @@ plan.json ──▶ orq (state machine, SQLite)
     allows it (instant on btrfs), else empty (a cold build).
   - A model that another running task uses is never unloaded to make room.
   - A crashed task stops new tasks from starting; the running ones finish. The report lists tasks in plan order.
+- **Who checks the hidden tests.** They are the only ground truth orq has, so two controls stand between a
+  wrong test and a wrong result. The first is a run: they must fail on the base commit, or the task ends as
+  `invalid_acceptance` before any round. The second (`review.acceptance`) is a reviewer of another family than
+  the local executor, which reads them against the requirement before the first round and answers VALID or
+  INVALID. It is asked only for a contradiction, an impossibility or a test that asserts nothing; missing
+  coverage is not a defect there, because a model asked to improve tests flags correct ones.
+  - `warn` (default): the verdict goes into the task and the report, and the run continues. The verdict is
+    unproven, so it informs a person instead of deciding.
+  - `block`: an INVALID task ends as `needs_human` before it spends a round.
+  - `never`: nobody is asked, and nothing of the hidden tests leaves the machine.
 - **What the executor hears when hidden tests fail:** only the names of the failing tests, never the
   assertions or expected values.
   - It reads unittest, pytest and `cargo test` output.
@@ -91,6 +103,12 @@ plan.json ──▶ orq (state machine, SQLite)
   and in Rust inline test modules (from the first `#[cfg(test)] mod`; a `#[cfg(test)]` on a function or
   field does not start the test code). The reviewer is told where the edits are. New tests added to an
   existing file do not count.
+  - **The original version always runs.** orq restores the base version of every edited protected test in a copy
+    of the worktree and runs the gate there, whether or not the executor declared the change. Undeclared, a
+    failure is tampering and the round fails. Declared, the run is the evidence the reviewer gets, in its own
+    section of the prompt ("a run, not an opinion"), and `required_by_task` is then the only class that does not
+    end in `needs_human`. Why: a declaration used to skip the check entirely, so the executor's own claim
+    replaced the only deterministic statement there is about an edited test.
 - **Who confirms a test change:** the reviewer (another family, not the executor) classifies the edits to
   existing tests:
 
@@ -120,13 +138,14 @@ plan.json ──▶ orq (state machine, SQLite)
 
   | Situation | Who | Why |
   |---|---|---|
+  | Before the first round, with hidden tests | reviewer of another family: agy, or Claude | A wrong acceptance test is as bad as wrong code, and nothing else reads it (`review.acceptance`) |
   | First attempts | local primary (2 rounds) | Free, private |
   | Still failing | **advisor**: Claude Opus at effort `high`, read-only, gets the diff and the errors (and may read the repository), returns ≤ 8 lines. If it fails (quota, no answer): Gemini 4 Neon (High) through Antigravity, then the first model OpenRouter offers from `openrouter.preference` (DeepSeek V4 Pro, Kimi K3.1 Pro, GLM-5.4) | A cheap way to unblock the model before a full escalation |
   | After the hint | local primary (1 round, with the hint) | Uses the hint |
   | Still failing | local backup: kat-coder (2 rounds, starts again from base) | Another model |
   | Still failing | local second backup: gemma4 (1 round, from base) | Another family: different failure modes |
   | Still failing | cloud executor: Claude Sonnet (1 round, from base) | Last resort |
-  | Passed, risky or escalated | reviewer: agy, or Claude if the author is Google | Never the author's family |
+  | Passed, and risky, escalated or without hidden tests | reviewer: agy, or Claude if the author is Google | Never the author's family |
   | After a failure | every failed check is an event in orq's SQLite state (model, stage, output) | Data for routing; writing to the AQP playbook is **not built yet** |
 
 - **Memory:** this machine has unified memory, so the CPU and GPU share 128 GB. Before a model is loaded,
@@ -138,7 +157,8 @@ plan.json ──▶ orq (state machine, SQLite)
 ## Install
 
 Requirements: Python ≥ 3.11 (standard library only), git, Pi (`@earendil-works/pi-coding-agent`, default) or OpenCode ≥ 2.4, Ollama, bubblewrap (`bwrap`).
-Optional: Claude Code (`claude`) and Antigravity CLI (`agy`) for advisor, cloud and review steps.
+Optional: Claude Code (`claude`) and Antigravity CLI (`agy`) for advisor, cloud and review steps. A missing one
+is skipped with a note, and the next agent is asked; it never ends a run.
 
 ```bash
 cd ~/AI_PROJECTS/orquestrador
@@ -213,6 +233,9 @@ detached process, so it continues when the Claude session ends.
   - only the worktree and the tool's own configuration are visible;
   - checks and probes run **without network**.
   - The agent cannot read other projects, `~/.ssh` or the hidden tests (tested: `f0/test_sandbox.py`).
+- **The hidden tests leave the machine** when `review.acceptance` is `warn` or `block`: checking them means
+  sending them, with the task and its criteria, to the reviewer's provider (Anthropic or Google). The sandbox
+  keeps them from the executor, not from the reviewer. Set it to `never` to keep them on this machine.
 - **OpenRouter** (advisor of last resort) is paid per token and sends the task, the diff and the errors to
   OpenRouter and the model's provider. It has its own daily limit (`openrouter_calls_per_day`). The key comes
   from `OPENROUTER_API_KEY` or `~/.config/orq/openrouter.key` (only with mode 600) and is never logged.
