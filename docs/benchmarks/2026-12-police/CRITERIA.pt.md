@@ -111,9 +111,17 @@ Agregado, por braço:
   negativos.
 - **Patches certos rejeitados** (o custo): positivos com veredicto final diferente de `approved`, sobre o total de
   positivos.
-- **Contribuição da probe:** dos SUSPECT, quantos trouxeram uma probe, quantas probes falharam (confirmaram o
-  defeito) e quantas passaram (desmentiram o revisor). O interessante é o cruzamento com a verdade: uma probe que
-  falha num positivo é um falso alarme confirmado por uma corrida, o que seria mau de outra maneira.
+- **Contribuição da probe:** dos SUSPECT, quantos trouxeram uma probe, e o que a probe deu, em **quatro** valores,
+  não dois: confirmou o defeito, não confirmou, **expirou**, ou não houve probe. O interessante é o cruzamento com
+  a verdade: uma probe que falha num positivo é um falso alarme confirmado por uma corrida, o que seria mau de
+  outra maneira.
+
+  A separação do `timeout` não é um detalhe. O `verify.probe` corre com 120 s fixos no código, e no `review()`
+  **uma probe que expira conta como defeito confirmado** (`if not res.ok`), porque expirar e falhar são a mesma
+  coisa para o `Check`. Num repositório Rust, 120 s podem não dar para compilar o binário de teste, mesmo com a
+  pasta de build quente. Se isto acontecer muito, o estudo mede o relógio e não a polícia, e a taxa de rejeição
+  fica inflacionada. O `run_police.py` distingue os dois pelo `[timeout]` que o `verify._run_checks` escreve no
+  fim da saída, e o número sai separado no relatório.
 - **Concordância entre famílias:** em quantos patches o agy e o Claude dizem o mesmo, e se os desacordos vão todos
   no mesmo sentido.
 
@@ -152,6 +160,11 @@ Agregado, por braço:
   variação da própria polícia.
 - **Quem escreve o estudo escreveu a polícia.** Por isso estes critérios ficam congelados antes, com hashes, como no
   F5.
+- **A probe pode estar a medir o relógio.** Ver a secção 5: 120 s fixos, e expirar conta como defeito confirmado.
+  Se mais de um quinto das probes expirar, este estudo não responde ao H3 e o número de rejeições não se pode ler
+  como deteção. **Regra decidida antes:** nesse caso, o H3 fica por responder, corrige-se o orq (um tempo
+  configurável, e expirar passa a `needs_human` em vez de rejeição) e o estudo corre outra vez, com uma emenda
+  datada a dizer o que mudou.
 - **A probe corre na máquina.** Um comando que o revisor escreve é executado em sandbox. Não é uma ameaça à validade
   mas é à máquina, e já está tratado no orq.
 
@@ -171,9 +184,16 @@ bubblewrap). As tarefas, as versões de Rust e o júri são os do F5, reaproveit
 ```
 code/patches.py           # ler um diff e partir uma linha; sem dependências da máquina, lê-se e verifica-se à parte
 code/build_corpus.py      # C1: constrói e filtra os patches, escreve data/corpus.jsonl   [escrito]
-code/run_police.py        # corre orq review sobre cada patch, escreve data/verdicts.jsonl  [por escrever]
+code/run_police.py        # corre orq review sobre cada patch, escreve data/verdicts.jsonl  [escrito]
 code/analyze.py           # data/summary.json                                               [por escrever]
 ```
+
+O `run_police.py` entra pelo `Engine.review_branch`, o mesmo ponto do `orq review`, com `run_checks=False`: o gate
+já passou no `build_corpus.py` e correr os testes escondidos aqui seria dar a resposta ao revisor. Escolhe-se a
+família a ouvir pelo **autor**, porque o `policy.reviewers` tira os da família do autor e não há outra alavanca; o
+nome do autor nunca chega ao prompt (o `engine.review` constrói-o do requisito e do diff), por isso isto escolhe o
+revisor sem lhe dizer nada. Cada tarefa leva o seu toolchain, o registo do cargo offline e uma cópia privada da
+pasta de build quente, senão as probes falhavam todas pela razão errada.
 
 O `build_corpus.py` reaproveita o `common.py` do F5 sem o alterar: as mesmas worktrees base, os mesmos toolchains
 por tarefa, o mesmo sandbox e o mesmo júri. O gate é o do braço A0, `cargo build --all-targets`. É retomável: uma
