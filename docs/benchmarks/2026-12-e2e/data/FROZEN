@@ -1,0 +1,15 @@
+d33be4fb698084bcb5c626d9342bee56490bd4395d5d219857370814b7933770  CRITERIA.pt.md (up to section 13)
+658b1087b8710cdbbecb5f555aa8a183cfec3a4edf9679503b412c7f33a8beb1  code/common.py
+309a7c9f43a280625f684ce8b648d9f7cefb9e8c37acf4a27fd2ccd0d9295bd8  code/controls.py
+b70459ca0d855eeb56535009b4a5cf262c46d3814b413c5f3d5ec486b1818583  code/image_rust_version.sh
+65cbe84af599805ba2249e4ddced2eeba6f7cca425d188715e7c33db4a1359dc  code/prep.py
+657fc4d80c3a60cfa2e26d8a7f564ad666629ece569173a28890f78f19066e80  code/proxy.py
+536d405d2599d3bde45c5b3cf4f20889c1eea808abc63373adcf26023583963f  code/resume.sh
+193ad5480e676ed4c4a012f8241c329a5169c1d2c79bbdbbdd406c6d0dfaa7eb  code/run_f5.py
+d8999914a012c52cef3effb5af5afee20756c0aff2a343352e2fe45e414e14a4  data/tasks.json
+de2b043f9c75e5dee9d8364c2528e70ac9075a225d4e1e3fe10bae9ae36db3e6  data/controls.jsonl
+1ea15b7d8134e1fc3b9e3cbe20f261f451c1d65356f470db2eddea38b2edab38  data/rust_versions.txt
+orq 6390237442d218b065c1a6a40123aa25c674803e
+frozen 2026-12-08
+amendment 2026-12-09: orq 6350a6c (tree_hash non-UTF-8 names), run_f5/common unchanged
+verified 2026-12-10: all hashes above match; analyze.py and README.md written after the runs
