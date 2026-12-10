@@ -303,7 +303,9 @@ whole point of freezing those protocols before each run.
 | Process control, sandbox, stop sequence | Built and tested with real OpenCode (`f0/test_stop.py`, `f0/test_sandbox.py`) |
 | Ladder, advisor, checks, tampering, review with probe, commit | Built; flow tests with fake models (`tests/test_engine.py`) |
 | Memory manager, slots, supervisor, CLI, MCP | Built; unit tests (`tests/test_units.py`) |
-| End-to-end with real models | **To do** |
+| End-to-end with real models | Done: F5, 38 SWE-bench Multilingual Rust tasks, 5 arms, on this machine (`docs/benchmarks/2026-12-e2e`). With hidden acceptance tests orq resolved 38/38; with the gate alone, 27/38 (+28.9 pp, p = 0.00098). The hidden tests are what made the difference |
+| What the ladder, the advisor and the review added | **Not shown.** F5's H1 was refuted: orq with hidden tests (38/38) and a plain loop of the same executor with the same tests (38/38) came out equal, p = 1.0, difference 0.0 pp, CI [-9.2, +9.2], and orq was 1.23x slower task by task (median of the per-task ratios) and spent 25 cloud calls against none. With 38 tasks only a large difference would show, but the ladder is now what has to prove itself |
+| Whether the reviewer catches a wrong patch | **Not measured.** F6 is pre-registered and frozen (`docs/benchmarks/2026-12-police`), not yet run. In F5 the reviewer never saw a wrong patch: all 11 were rated low risk and skipped, which is what `review.require_without_acceptance` now prevents |
 | Executor choice | qwen4, then kat-coder, then gemma4. This is the user's choice. F1 and F2 showed no proven difference (`~/AI_PROJECTS/aqp-results/f1-2026-12-05/`, `f2-2026-12-05/`) |
 | Research lane (Perplexity) and plan generation | **Not built** (see `PLANO.md` §3.4 and F3/F4) |
 | Lessons into the AQP playbook | **Not built**; failures are recorded as events in orq's state |
