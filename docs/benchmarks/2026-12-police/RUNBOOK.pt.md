@@ -110,10 +110,10 @@ braço que decide: se o C1 e o C2 discordarem, vale o C2.
 
 ## Lacunas conhecidas, antes de correr
 
-1. **Os preços não estão escritos.** A secção 8 diz que os preços de tabela se escrevem no `CRITERIA.pt.md`
-   antes do primeiro run — "que foi o que faltou ao F5" — e não estão lá. Por regra do próprio estudo, isto
-   tranca o passo 4. Emenda datada no fim do ficheiro, com o preço por milhão de tokens de cada modelo, ou a
-   dizer explicitamente que a chamada é de subscrição e não tem preço por token.
+1. ~~**Os preços não estão escritos.**~~ **Fechada** pela emenda 1 de 2026-12-10, no fim do `CRITERIA.pt.md`:
+   as duas famílias correm por subscrição de preço fixo (Claude Pro e Google AI Pro, que inclui o Antigravity),
+   por isso o preço marginal por chamada é zero; os preços de tabela e a estimativa do que o estudo custaria na
+   API ficam lá para um estudo posterior poder comparar.
 2. **O limite do dia não é registado.** A secção 8 promete-o, o `run_police.py` não o escreve. Corrigir o
    script partia o hash congelado por uma linha de metadados; anotar à mão em `data/RUN_NOTES.md` custa menos e
    mente menos.

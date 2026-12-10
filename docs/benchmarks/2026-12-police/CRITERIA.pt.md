@@ -242,3 +242,67 @@ O estudo corre com o orq `b738070` ou mais recente: antes desse commit, uma prob
 como defeito confirmado (secção 5).
 
 A partir daqui, só emendas datadas no fim deste ficheiro.
+
+## Emenda 1, 2026-12-10: os preços, antes do primeiro run
+
+A secção 8 diz que os preços de tabela se escrevem aqui antes do primeiro run, e não estavam. Ficam agora,
+escritos antes de existir um único veredicto.
+
+### O que se paga mesmo: nada por chamada
+
+As duas famílias correm por subscrição de preço fixo, não por API medida ao token:
+
+- **Claude** (`review.models.claude = "opus"`), por **Claude Pro**, 20 USD/mês.
+- **agy** (`review.models.agy = "gemini-4-neon-medium"`), pelo **Antigravity**, incluído no **Google AI Pro**,
+  19,99 USD/mês.
+
+O preço marginal de uma revisão deste estudo é portanto **zero**, e o que custa não é dinheiro: são as chamadas
+por dia. É por isso que a secção 8 conta o estudo em dias e não em euros, e é a razão de o orçamento ser a
+restrição verdadeira.
+
+Um zero não se compara com nada. Por isso fica também o que as mesmas chamadas custariam na API, que é o número
+que um estudo posterior pode pôr ao lado do seu.
+
+### Preços de tabela, consultados em 2026-12-10 (USD por milhão de tokens, nível normal, sem cache nem batch)
+
+| Modelo | Entrada | Saída |
+|---|---|---|
+| Claude Opus 5.5 | 4,00 | 20,00 |
+| Gemini 4 Neon | 3,00 | 15,00 |
+
+Fontes primárias, lidas na data: `platform.claude.com/docs/en/about-claude/pricing` e
+`ai.google.dev/gemini-api/docs/pricing`. No Neon, os tokens de raciocínio são cobrados ao preço de saída.
+
+### Quantos tokens, e de onde vem o número
+
+Do próprio F5, que é a única medida que existe de uma revisão do orq nestes repositórios: o
+`../2026-12-e2e/data/orq_events.jsonl` tem **27 revisões reais**, todas do agy com o `gemini-4-neon-medium`.
+
+| | mediana | média | máximo |
+|---|---|---|---|
+| tokens de entrada | 37 100 | 45 972 | 90 167 |
+| tokens de saída | 5 574 | 6 229 | 13 527 |
+
+A probe **não custa chamada nenhuma**: o comando vem dentro da mesma resposta do revisor e corre na máquina
+(`orq/engine.py`, `probe = data.get("probe")`). São portanto ~85 chamadas por família e ~170 no total, como diz
+a secção 8, e as probes contam no relógio, não na factura.
+
+### Estimativa
+
+Para o Claude não há **nenhuma** chamada medida: usam-se as contagens do agy como substituto, corrigidas em
++30%, porque a documentação da Anthropic diz que os modelos 4.7 e posteriores usam um tokenizador que produz
+cerca de 30% mais tokens para o mesmo texto. Com as médias do F5 e 85 chamadas por família:
+
+- agy: ~0,23 USD por revisão, **~20 USD** no C1.
+- Claude: ~0,40 USD por revisão, **~34 USD** no C1.
+- **C1 inteiro: da ordem dos 45 a 55 USD** (45 com as medianas, 54 com as médias).
+- C2: 38 patches, 76 revisões, **~24 USD** aos mesmos tamanhos — mas os diffs de um executor são maiores do que
+  os patches de referência, por isso este é um mínimo.
+
+### O que esta estimativa não sabe
+
+- As 27 revisões do F5 são de diffs de executor. Os positivos do C1 são patches de mantenedor, mais pequenos
+  (mediana 12 linhas acrescentadas), por isso o C1 deve ficar **abaixo** disto e o C2 acima.
+- A correcção de +30% é uma regra de três sobre uma frase da documentação, não uma contagem. O primeiro run com
+  o Claude substitui-a por tokens medidos, que o `run_police.py` escreve por linha.
+- Não se assume cache nenhuma. Cada revisão é uma chamada nova.
