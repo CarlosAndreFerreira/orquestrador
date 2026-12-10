@@ -742,7 +742,7 @@ class Engine:
     def keep_branch(self, run_id, plan, task, wt, repo, author, stage, reason) -> None:
         """Commit the work of a task that stopped for a person (blocked, base_red) and fetch its branch into the
         repo, like a finished task: the report names that branch, and the person decides from it."""
-        self.git(wt, "add", "-A")
+        self.git(wt, "add", "-A", "--", ".", *verify.NOT_A_CHANGE)
         self.git(wt, "commit", "-q", "--allow-empty", "-m",
                  f"orq: {task.id}: stopped ({stage}), needs a person",
                  "-m", f"Plan: {plan.title}\nAuthor model: {author}\nStage: {stage}\n\n{reason[:1500]}")
@@ -775,7 +775,7 @@ class Engine:
         elif declared and not edits:
             reasons = reasons + ["TEST-CHANGED was declared but no existing test code changed: ignored"]
         if status != "failed":
-            self.git(wt, "add", "-A")
+            self.git(wt, "add", "-A", "--", ".", *verify.NOT_A_CHANGE)
             self.git(wt, "commit", "-q", "--allow-empty", "-m", f"orq: {task.id}: {task.goal.splitlines()[0][:60]}",
                      "-m", f"Plan: {plan.title}\nAuthor model: {author}\nRisk: {level}\nReview: {verdict}" +
                      (f"\nDepends on: {', '.join(task.depends_on)}" if task.depends_on else "") +

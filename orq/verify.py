@@ -96,6 +96,10 @@ def original_tests_pass(worktree: Path, base: str, files: list[str], commands: l
         return _run_checks(commands, copy, timeout, sandboxed, ro=(worktree,))       # see acceptance()
 
 
+# Python bytecode that running the gate or the tests leaves in the worktree: never part of a change
+NOT_A_CHANGE = (":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc")
+
+
 def diff_stats(worktree: Path, base: str) -> tuple[int, list[tuple[str, str]], str]:
     """(changed lines, [(status, path)], patch) of the worktree against base, including untracked files.
 
@@ -105,7 +109,7 @@ def diff_stats(worktree: Path, base: str) -> tuple[int, list[tuple[str, str]], s
     match no protected entry.
     """
     g = ["git", "-C", str(worktree)]
-    subprocess.run(g + ["add", "-A"], capture_output=True)
+    subprocess.run(g + ["add", "-A", "--", ".", *NOT_A_CHANGE], capture_output=True)
     ns = subprocess.run(g + ["diff", "--cached", "--no-renames", "--name-status", "-z", base],
                         capture_output=True, text=True, encoding="utf-8", errors="surrogateescape").stdout
     fields = ns.split("\0")[:-1]                       # "M\0path\0D\0path\0" -> [M, path, D, path]
