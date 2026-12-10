@@ -200,7 +200,26 @@ O `doctor` verifica as ferramentas, os modelos configurados no Ollama, o sandbox
 3. **Vê o resultado.** Cada tarefa que passa é um commit no branch `orq/<run>/<tarefa>`. O orq nunca faz
    merge: és tu que decides. O branch de uma tarefa dependente tem também os commits das tarefas de que
    depende, por isso fazer merge dele traz esses commits também.
-4. **Rever trabalho acabado à mão** com o mesmo revisor, a mesma regra de família e a mesma sonda de um run,
+4. **Decide o que parou à tua espera.** Uma tarefa que para num juízo - um SUSPECT do revisor que nenhuma
+   sonda confirmou, uma sonda que não acabou a tempo, nenhum revisor de outra família para perguntar - fica
+   à espera de uma pessoa:
+
+   ```bash
+   bin/orq status                     # `waiting`: o que parou, e o que disso pode ser aprovado
+   bin/orq approve <run-id> <tarefa> -m "li o diff, o revisor está enganado"
+   bin/orq reject <run-id> <tarefa> -m "a correção está errada"
+   ```
+
+   **Aprovar não é o espelho de rejeitar.** Podes rejeitar tudo o que tem resultado, incluindo uma tarefa que
+   o orq deu como passada. Só podes aprovar o que parou num juízo. Uma tarefa que parou porque uma
+   verificação falhou - o gate está vermelho no commit base, todos os degraus da escada falharam, um agente
+   não parou em condições - é recusada, com a razão e com o que fazer em vez disso. Pôr uma opinião onde uma
+   medição já falou é exatamente aquilo que este programa existe para evitar.
+
+   Uma tarefa aprovada fica `approved`, não `passed`: uma tarefa que deixaste passar não é uma tarefa que
+   passou nas verificações, e o `orq stats` não pode baralhar as duas. Não se faz merge nem se corre nada de
+   novo, o branch fica onde está, e a decisão é acrescentada ao relatório, com data e com a tua nota.
+5. **Rever trabalho acabado à mão** com o mesmo revisor, a mesma regra de família e a mesma sonda de um run,
    mais o gate e os testes escondidos da tarefa:
 
    ```bash
@@ -210,7 +229,7 @@ O `doctor` verifica as ferramentas, os modelos configurados no Ollama, o sandbox
 
    `--author` diz quem escreveu a alteração; o revisor nunca é da mesma família. Usa-o quando acabas tu uma
    tarefa que falhou, para a tua correção ter também uma revisão independente.
-5. **Vê o que o registo diz** sobre todos os runs:
+6. **Vê o que o registo diz** sobre todos os runs:
 
    ```bash
    bin/orq stats
@@ -232,7 +251,10 @@ claude mcp add orq -- python3 /home/$USER/AI_PROJECTS/orquestrador/bin/orq mcp
 claude remote-control --name orq          # depois usa a app do Claude no telemóvel
 ```
 
-As ferramentas MCP são `orq_run_start`, `orq_status`, `orq_abort`, `orq_report` e `orq_doctor`. Uma
+As ferramentas MCP são `orq_run_start`, `orq_status`, `orq_approve`, `orq_reject`, `orq_abort`,
+`orq_report` e `orq_doctor`. O `orq_status` sem run id responde à pergunta que se faz do telemóvel
+primeiro - o que é que está à minha espera - e o `orq_approve` é recusado, com a razão, em tudo o
+que foi uma verificação a decidir. Uma
 execução é um processo independente, por isso continua quando a sessão do Claude termina.
 
 ## Segurança

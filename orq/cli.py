@@ -1,4 +1,4 @@
-"""orq command line: run, status, abort, report, review, doctor, mcp."""
+"""orq command line: run, status, approve, reject, abort, report, review, doctor, mcp."""
 from __future__ import annotations
 
 import argparse
@@ -14,8 +14,12 @@ from pathlib import Path
 
 from orq import config as config_mod
 from orq import plan as plan_mod
-from orq import proc
+from orq import policy, proc
 from orq.state import State
+
+# Statuses in which a task is waiting for a person. They are listed by `orq status` with no run id,
+# because the question from a phone is "what needs me", not "how did run X go".
+WAITING = ("needs_human", "invalid_acceptance", "unsafe_stop")
 
 
 def _state(cfg: dict) -> State:
@@ -92,7 +96,7 @@ def _alive(pid: int | None) -> bool:
 def status(cfg: dict, run_id: str | None) -> dict:
     st = _state(cfg)
     rows = [st.run(run_id)] if run_id else st.runs()
-    out = []
+    out, waiting = [], []
     for r in rows:
         if r is None:
             raise SystemExit(f"no run {run_id}")
@@ -104,8 +108,15 @@ def status(cfg: dict, run_id: str | None) -> dict:
             item["tasks"] = [{"task": t["task_id"], "status": t["status"], "author": t["author"],
                               "branch": t["branch"], **{k: t["detail"].get(k) for k in ("risk", "review")}}
                              for t in st.tasks(r["id"])]
+        for t in st.tasks(r["id"]):
+            if t["status"] in WAITING:
+                stage = t["detail"].get("stage", "")
+                ok, why = policy.can_approve(t["status"], stage, t["branch"])
+                waiting.append({"run": r["id"], "task": t["task_id"], "status": t["status"], "stage": stage,
+                                "branch": t["branch"], "can_approve": ok, "why_not": why,
+                                "reasons": t["detail"].get("reasons", [])})
         out.append(item)
-    return {"runs": out}
+    return {"runs": out, "waiting": waiting}
 
 
 def abort(cfg: dict, run_id: str) -> dict:
@@ -158,6 +169,46 @@ def review_cmd(cfg: dict, repo: str, head: str, author: str, base: str | None, p
     return Engine(cfg, _state(cfg)).review_branch(repo_p, base, head, task, author, run_checks=checks)
 
 
+def _record_in_report(st: State, run_id: str, line: str) -> None:
+    """The report is written when the run ends, so a decision taken afterwards is appended to it, dated,
+    rather than rewriting what the run itself reported."""
+    rep = (st.run(run_id) or {}).get("report") or ""
+    if "## Decisions" not in rep:
+        rep += "\n\n## Decisions\n"
+    st.update_run(run_id, report=rep + line + "\n")
+
+
+def decide(cfg: dict, run_id: str, task_id: str, verdict: str, note: str = "", via: str = "cli") -> dict:
+    """Record a person's decision on a task that stopped for them. It merges nothing and re-runs nothing:
+    the branch stays where it is, and the decision is written down as a decision. An approved task does not
+    become `passed`, because a task a person waved through is not a task that passed its checks, and the
+    report and `orq stats` must not say otherwise."""
+    st = _state(cfg)
+    if st.run(run_id) is None:
+        raise SystemExit(f"no run {run_id}")
+    found = [t for t in st.tasks(run_id) if t["task_id"] == task_id]
+    if not found:
+        raise SystemExit(f"run {run_id} has no task {task_id}")
+    t = found[0]
+    stage = t["detail"].get("stage", "")
+    rule = policy.can_approve if verdict == "approved" else policy.can_reject
+    allowed, why = rule(t["status"], stage, t["branch"])
+    if not allowed:
+        raise SystemExit(f"{task_id}: {why}")
+    when = time.time()
+    st.set_task(run_id, task_id, verdict, decided=when, decided_via=via, decision_note=note,
+                stopped_as=t["status"], stopped_at_stage=stage)
+    st.event("decision", run_id, task_id, agent=via, outcome=verdict, note=note[:500])
+    at = f" ({stage})" if stage else ""
+    said = (" Note: " + chr(34) + note + chr(34)) if note else ""
+    _record_in_report(st, run_id, f"- {time.strftime('%Y-%m-%d %H:%M', time.localtime(when))}: `{task_id}` "
+                                  f"{verdict} by a person, via {via}, after stopping as {t['status']}{at}."
+                                  f"{said}")
+    return {"run": run_id, "task": task_id, "decision": verdict, "stopped_as": t["status"], "stage": stage,
+            "branch": t["branch"], "note": note, "merged": False,
+            "next": "orq never merges: the branch is yours to merge, or to delete"}
+
+
 def doctor(cfg: dict) -> dict:
     from orq.resources import GIB, Ollama, mem_available
     checks = {"python>=3.11": sys.version_info >= (3, 11)}
@@ -185,6 +236,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--detach", action="store_true", help="run in the background and print the run id")
     s = sub.add_parser("status", help="list runs, or show one"); s.add_argument("run_id", nargs="?")
     a = sub.add_parser("abort", help="stop a run and everything it started"); a.add_argument("run_id")
+    for name, what in (("approve", "accept a task that stopped on a judgement call"),
+                       ("reject", "refuse a task's result, including one orq passed")):
+        d = sub.add_parser(name, help=what)
+        d.add_argument("run_id"); d.add_argument("task")
+        d.add_argument("-m", "--note", default="", help="why; kept in the record and in the report")
     rp = sub.add_parser("report", help="print the report of a run"); rp.add_argument("run_id")
     rv = sub.add_parser("review", help="review a branch made outside a run (e.g. finished by hand)")
     rv.add_argument("head", help="branch or commit to review")
@@ -211,6 +267,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(status(cfg, args.run_id), indent=1))
     elif args.cmd == "abort":
         print(json.dumps(abort(cfg, args.run_id)))
+    elif args.cmd in ("approve", "reject"):
+        print(json.dumps(decide(cfg, args.run_id, args.task,
+                                "approved" if args.cmd == "approve" else "rejected", args.note), indent=1))
     elif args.cmd == "report":
         rec = _state(cfg).run(args.run_id)
         print(rec["report"] if rec and rec["report"] else "no report yet")

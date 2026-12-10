@@ -1,5 +1,8 @@
 """A thin MCP server (stdio, JSON-RPC 2.0) for Claude Code and Antigravity.
 
+The decision tools are the point of the server as much as the run tools: `orq_approve` and `orq_reject` are how
+a task that stopped for a person is settled from a phone, without an SSH session.
+
 It never runs a plan itself: `orq_run_start` starts a detached worker (own session and process group), so a
 run survives the end of the Claude/agy session, and `orq_abort` runs the full stop sequence.
 Register it with:  claude mcp add orq -- python3 -m orq mcp     (or: agy mcp add orq ...)
@@ -20,8 +23,26 @@ TOOLS = [
          "plan": {"type": "string", "description": "Absolute path of the plan JSON file"},
          "repo": {"type": "string", "description": "Absolute path of the git repository"}},
          "required": ["plan", "repo"]}},
-    {"name": "orq_status", "description": "List recent runs, or show one run with its tasks.",
+    {"name": "orq_status",
+     "description": "List recent runs, or show one run with its tasks. Without a run id it also"
+                    " returns `waiting`: every task stopped for a person, and whether it can be approved.",
      "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}}}},
+    {"name": "orq_approve",
+     "description": "Accept a task that stopped on a judgement call: a reviewer's doubt that no probe"
+                    " confirmed, a probe that did not finish, no reviewer of another family to ask."
+                    " Refused, with the reason, for a task that stopped because a check failed: that"
+                    " is not a person's to overrule. Nothing is merged and nothing is re-run.",
+     "inputSchema": {"type": "object", "properties": {
+         "run_id": {"type": "string"}, "task": {"type": "string"},
+         "note": {"type": "string", "description": "why; kept in the record and in the report"}},
+         "required": ["run_id", "task"]}},
+    {"name": "orq_reject",
+     "description": "Refuse a task's result, including one orq passed. Nothing is deleted: the"
+                    " branch stays where it is.",
+     "inputSchema": {"type": "object", "properties": {
+         "run_id": {"type": "string"}, "task": {"type": "string"},
+         "note": {"type": "string", "description": "why; kept in the record and in the report"}},
+         "required": ["run_id", "task"]}},
     {"name": "orq_abort", "description": "Stop a run and every process it started.",
      "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}}, "required": ["run_id"]}},
     {"name": "orq_report", "description": "The Markdown report of a run.",
@@ -39,6 +60,10 @@ def call(cfg: dict, config_path: str | None, name: str, args: dict) -> str:
         return json.dumps({"run_id": cli.start_run(cfg, args["plan"], args["repo"], True, config_path)})
     if name == "orq_status":
         return json.dumps(cli.status(cfg, args.get("run_id")))
+    if name in ("orq_approve", "orq_reject"):
+        verdict = "approved" if name == "orq_approve" else "rejected"
+        return json.dumps(cli.decide(cfg, args["run_id"], args["task"], verdict,
+                                     args.get("note", ""), via="mcp"))
     if name == "orq_abort":
         return json.dumps(cli.abort(cfg, args["run_id"]))
     if name == "orq_report":

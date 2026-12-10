@@ -555,7 +555,9 @@ class McpTest(unittest.TestCase):
         self.assertIn("orq_run_start", names)
         st = mcp.handle(cfg, None, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                     "params": {"name": "orq_status", "arguments": {}}})
-        self.assertEqual(json.loads(st["result"]["content"][0]["text"]), {"runs": []})
+        self.assertEqual(json.loads(st["result"]["content"][0]["text"]),
+                         {"runs": [], "waiting": []})   # what a phone asks for first
+        self.assertIn("orq_approve", names)
         bad = mcp.handle(cfg, None, {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
                                      "params": {"name": "orq_run_start",
                                                 "arguments": {"plan": "rel.json", "repo": "."}}})
@@ -753,3 +755,153 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(s["after_repeat"], {"same_model": {"tried": 0, "passed": 0},
                                              "other_model": {"tried": 1, "passed": 1}})
         self.assertEqual(s["task_outcomes"], {"passed": 2, "failed": 1})
+
+
+class DecisionTest(unittest.TestCase):
+    """`orq approve` and `orq reject`, and the asymmetry between them (policy.can_approve)."""
+
+    def setUp(self):
+        from orq.state import State
+        self.cfg = copy.deepcopy(CFG)
+        self.cfg["paths"]["state"] = tempfile.mkdtemp(prefix="orq-decide-")
+        self.st = State(Path(self.cfg["paths"]["state"]) / "orq.db")
+        self.st.add_run("r1", "plan.json", "/repo")
+
+    def tearDown(self):
+        self.st.db.close()
+
+    def stopped(self, task_id, status="needs_human", **detail):
+        self.st.set_task("r1", task_id, status, branch=f"orq/r1/{task_id}", **detail)
+
+    def test_a_judgement_call_can_be_approved(self):
+        from orq import cli
+        self.stopped("t1", review="suspect", reasons=["SUSPECT without a confirming probe"])
+        out = cli.decide(self.cfg, "r1", "t1", "approved", "read the diff, the reviewer is wrong")
+        self.assertEqual(out["decision"], "approved")
+        self.assertFalse(out["merged"])
+        t = self.st.tasks("r1")[0]
+        self.assertEqual(t["status"], "approved")
+        self.assertEqual(t["detail"]["stopped_as"], "needs_human")      # how it got there is not erased
+        self.assertEqual(t["detail"]["decision_note"], "read the diff, the reviewer is wrong")
+        self.assertEqual(t["branch"], "orq/r1/t1")                      # the branch is left alone
+        self.assertEqual([e["outcome"] for e in self.st.events("r1") if e["kind"] == "decision"], ["approved"])
+
+    def test_a_probe_that_did_not_finish_is_a_judgement_call(self):
+        from orq import cli
+        self.stopped("t1", reasons=["the probe did not finish in 120s"])
+        self.assertEqual(cli.decide(self.cfg, "r1", "t1", "approved")["decision"], "approved")
+
+    def test_what_a_check_decided_cannot_be_approved(self):
+        """base_red and blocked are measurements, not opinions: approving them would put an opinion where a
+        check already spoke. This is the rule the command exists to keep."""
+        from orq import cli
+        for stage in ("base_red", "blocked"):
+            with self.subTest(stage=stage):
+                self.stopped(stage, stage=stage)
+                with self.assertRaises(SystemExit) as e:
+                    cli.decide(self.cfg, "r1", stage, "approved")
+                self.assertIn("run the task again", str(e.exception))
+                got = {t["task_id"]: t["status"] for t in self.st.tasks("r1")}
+                self.assertEqual(got[stage], "needs_human")             # nothing changed
+                self.assertEqual([e["kind"] for e in self.st.events("r1")], [])
+
+    def test_a_task_that_never_ran_cannot_be_approved(self):
+        from orq import cli
+        self.st.set_task("r1", "t1", "needs_human", stage="acceptance_review")
+        with self.assertRaises(SystemExit) as e:
+            cli.decide(self.cfg, "r1", "t1", "approved")
+        self.assertIn("never ran", str(e.exception))
+
+    def test_tests_that_pass_on_the_base_commit_cannot_be_approved(self):
+        from orq import cli
+        self.st.set_task("r1", "t1", "invalid_acceptance")
+        with self.assertRaises(SystemExit) as e:
+            cli.decide(self.cfg, "r1", "t1", "approved")
+        self.assertIn("measurement", str(e.exception))
+
+    def test_a_passed_task_can_be_rejected_but_not_approved(self):
+        """Refusing work the machine accepted is always safe; accepting work it refused is not."""
+        from orq import cli
+        self.stopped("t1", "passed")
+        with self.assertRaises(SystemExit) as e:
+            cli.decide(self.cfg, "r1", "t1", "approved")
+        self.assertIn("nothing waiting on you", str(e.exception))   # the reason is the useful part
+        self.assertEqual(cli.decide(self.cfg, "r1", "t1", "rejected", "wrong fix")["decision"], "rejected")
+        self.assertEqual(self.st.tasks("r1")[0]["status"], "rejected")
+
+    def test_a_running_task_is_aborted_not_decided(self):
+        from orq import cli
+        self.stopped("t1", "running")
+        for verdict in ("approved", "rejected"):
+            with self.assertRaises(SystemExit) as e:
+                cli.decide(self.cfg, "r1", "t1", verdict)
+            self.assertIn("orq abort" if verdict == "rejected" else "nothing to approve", str(e.exception))
+
+    def test_a_task_is_decided_once(self):
+        from orq import cli
+        self.stopped("t1")
+        cli.decide(self.cfg, "r1", "t1", "approved")
+        for again in ("approved", "rejected"):
+            with self.assertRaises(SystemExit) as e:
+                cli.decide(self.cfg, "r1", "t1", again)
+            self.assertIn("already approved", str(e.exception))
+
+    def test_an_approved_task_is_not_counted_as_a_passed_one(self):
+        """A task a person waved through is not a task that passed its checks, and `orq stats` must not say
+        it is: the measurement is worth nothing if the two are the same number."""
+        from orq import cli, stats
+        self.stopped("t1")
+        self.stopped("t2", "passed")
+        cli.decide(self.cfg, "r1", "t1", "approved")
+        outcomes = stats.summarize([], self.st.all_tasks())["task_outcomes"]
+        self.assertEqual(outcomes, {"approved": 1, "passed": 1})
+
+    def test_the_decision_is_added_to_the_report_without_rewriting_it(self):
+        from orq import cli
+        self.st.update_run("r1", report="# orq run r1" + chr(10) + chr(10) + "| Task | Status |")
+        self.stopped("t1")
+        cli.decide(self.cfg, "r1", "t1", "approved", "looked at the diff")
+        rep = self.st.run("r1")["report"]
+        self.assertIn("| Task | Status |", rep)                         # what the run said is still there
+        self.assertIn("## Decisions", rep)
+        self.assertIn("approved by a person, via cli", rep)
+        self.assertIn("looked at the diff", rep)
+
+    def test_status_says_what_is_waiting_and_what_may_be_approved(self):
+        from orq import cli
+        self.stopped("judgement", reasons=["SUSPECT without a confirming probe"])
+        self.stopped("red", stage="base_red")
+        self.stopped("fine", "passed")
+        waiting = {w["task"]: w for w in cli.status(self.cfg, None)["waiting"]}
+        self.assertEqual(sorted(waiting), ["judgement", "red"])         # a passed task waits for nobody
+        self.assertTrue(waiting["judgement"]["can_approve"])
+        self.assertFalse(waiting["red"]["can_approve"])
+        self.assertIn("gate is red", waiting["red"]["why_not"])
+        self.assertEqual(waiting["judgement"]["branch"], "orq/r1/judgement")
+
+    def test_an_unknown_run_or_task_is_an_error(self):
+        from orq import cli
+        self.stopped("t1")
+        for run_id, task in (("nope", "t1"), ("r1", "nope")):
+            with self.assertRaises(SystemExit):
+                cli.decide(self.cfg, run_id, task, "approved")
+
+    def test_a_decision_through_the_mcp_is_recorded_as_one(self):
+        """From a phone the decision arrives through Claude, not from the keyboard. The record says which."""
+        self.stopped("t1")
+        ok = mcp.handle(self.cfg, None, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "orq_approve",
+                                                    "arguments": {"run_id": "r1", "task": "t1"}}})
+        self.assertFalse(ok["result"].get("isError"))
+        self.assertEqual(self.st.tasks("r1")[0]["detail"]["decided_via"], "mcp")
+
+    def test_the_mcp_hands_back_the_reason_a_decision_was_refused(self):
+        self.stopped("t1", stage="base_red")
+        out = mcp.handle(self.cfg, None, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                          "params": {"name": "orq_reject", "arguments": {"run_id": "r1"}}})
+        self.assertTrue(out["result"]["isError"])                       # a missing argument, not a crash
+        out = mcp.handle(self.cfg, None, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                          "params": {"name": "orq_approve",
+                                                     "arguments": {"run_id": "r1", "task": "t1"}}})
+        self.assertTrue(out["result"]["isError"])
+        self.assertIn("gate is red", out["result"]["content"][0]["text"])

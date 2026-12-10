@@ -192,7 +192,26 @@ bin/orq doctor
 3. **Look at the result.** Each passed task is one commit on branch `orq/<run>/<task>`. orq never merges.
    You decide. The branch of a dependent task also holds its dependencies' commits, so merging it brings them
    too.
-4. **Review work finished by hand** with the same reviewer, family rule and probe as a run, plus the task's
+4. **Decide what stopped for you.** A task that stops on a judgement call - a reviewer's SUSPECT that no
+   probe confirmed, a probe that did not finish in time, no reviewer of another family to ask - waits for a
+   person:
+
+   ```bash
+   bin/orq status                     # `waiting`: what stopped, and what of it may be approved
+   bin/orq approve <run-id> <task> -m "read the diff, the reviewer is wrong"
+   bin/orq reject <run-id> <task> -m "wrong fix"
+   ```
+
+   **Approving is not the mirror of rejecting.** You may reject anything that has a result, a task orq passed
+   included. You may only approve what stopped on a judgement. A task that stopped because a check failed -
+   the gate is red at the base commit, every rung of the ladder failed, an agent would not stop - is refused,
+   with the reason and what to do instead. Putting an opinion where a measurement already spoke is the one
+   thing this program is built to prevent.
+
+   An approved task becomes `approved`, not `passed`: a task you waved through is not a task that passed its
+   checks, and `orq stats` must not blur the two. Nothing is merged and nothing is re-run, the branch stays
+   where it is, and the decision is appended to the report, dated, with your note.
+5. **Review work finished by hand** with the same reviewer, family rule and probe as a run, plus the task's
    gate and hidden tests:
 
    ```bash
@@ -202,7 +221,7 @@ bin/orq doctor
 
    `--author` names who wrote the change; the reviewer is never of the same family. Use it when you finish a
    failed task yourself, so your fix gets an independent review too.
-5. **See what the log says** about all past runs:
+6. **See what the log says** about all past runs:
 
    ```bash
    bin/orq stats
@@ -223,7 +242,10 @@ claude mcp add orq -- python3 /home/$USER/AI_PROJECTS/orquestrador/bin/orq mcp
 claude remote-control --name orq          # then use the Claude app on the phone
 ```
 
-The MCP tools are `orq_run_start`, `orq_status`, `orq_abort`, `orq_report` and `orq_doctor`. A run is a
+The MCP tools are `orq_run_start`, `orq_status`, `orq_approve`, `orq_reject`, `orq_abort`,
+`orq_report` and `orq_doctor`. `orq_status` without a run id answers the question a phone asks
+first - what is waiting for me - and `orq_approve` is refused, with the reason, on anything a check
+decided. A run is a
 detached process, so it continues when the Claude session ends.
 
 ## Security
