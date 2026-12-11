@@ -71,6 +71,8 @@ class CloudResult:
     status: str = ""          # streaming executors: "exit:<code>", "timeout" or "stopped:<reason>"
     calls: int = 0            # tool calls seen in the stream
     safe: bool = True         # streaming executors: nothing of the run can still change the worktree
+    cache_read: int = 0       # the part of tokens_in read from the prompt cache (billed at a fraction)
+    log: str = ""             # streaming executors: the raw NDJSON log
 
 
 def unavailable(error: str) -> bool:
@@ -117,10 +119,16 @@ def _from_summary(d: dict, seconds: float) -> CloudResult:
         err = f"no structured output{f' (denied actions: {denied})' if denied else ''}"
     else:
         err = ""
-    return CloudResult(not err, data, str(d.get("result") or d.get("response") or ""), seconds,
-                       int(usage.get("input_tokens", 0)) + int(usage.get("cache_read_input_tokens", 0) or 0)
-                       + int(usage.get("cache_creation_input_tokens", 0) or 0),
-                       int(usage.get("output_tokens", 0)), err)
+    tin, tout, cached = _tokens(usage)
+    return CloudResult(not err, data, str(d.get("result") or d.get("response") or ""), seconds, tin, tout, err,
+                       cache_read=cached)
+
+
+def _tokens(usage: dict) -> tuple[int, int, int]:
+    """(all input, output, cache reads) from a Claude or agy `usage`. Input counts cache reads and writes."""
+    cached = int(usage.get("cache_read_input_tokens", 0) or 0)
+    tin = int(usage.get("input_tokens", 0) or 0) + cached + int(usage.get("cache_creation_input_tokens", 0) or 0)
+    return tin, int(usage.get("output_tokens", 0) or 0), cached
 
 
 def claude_json(prompt: str, schema: dict, model: str, cwd: Path, timeout: float = 600,
@@ -149,9 +157,14 @@ def _supervised(agent: str, cmd: list[str], worktree: Path, timeout: float, supe
     log = worktree.parent / f"{worktree.name}.{agent}-{time.strftime('%H%M%S')}.ndjson"
     r = stream.run_supervised(cmd, worktree, worktree, log, timeout, det, stall_s=sup.get("stall_s", 600), env=env,
                               poll_s=sup.get("poll_s", 10))
-    res = _from_summary(r.result, r.seconds) if r.result else CloudResult(
-        False, None, "", r.seconds, error=(r.stderr.strip().splitlines() or ["no result event"])[-1][:300])
-    res.status, res.calls, res.safe = r.status, len(r.calls), r.safe
+    if r.result:
+        res = _from_summary(r.result, r.seconds)
+    else:
+        # Stopped before the summary: the tokens are still spent. Count them from the messages in the log.
+        tin, tout, cached = _tokens(stream.usage_from_log(log))
+        res = CloudResult(False, None, "", r.seconds, tin, tout, cache_read=cached,
+                          error=(r.stderr.strip().splitlines() or ["no result event"])[-1][:300])
+    res.status, res.calls, res.safe, res.log = r.status, len(r.calls), r.safe, str(log)
     if r.status == "timeout" or r.status.startswith("stopped:"):
         res.ok, res.error = False, r.status
     return res

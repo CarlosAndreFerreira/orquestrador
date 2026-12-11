@@ -47,6 +47,28 @@ def tool_signatures(event: dict) -> list[str]:
     return []
 
 
+def usage_from_log(log: Path) -> dict:
+    """Claude tokens of a stream-json log that has no final summary (the agent was stopped or killed).
+
+    Each assistant message is written once per content block with the same id and usage, so the last line of
+    each id counts once. Same keys as the summary's `usage`; zeros when the log is missing or not Claude's."""
+    by_id: dict[str, dict] = {}
+    try:
+        lines = log.read_text(errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        m = d.get("message") if isinstance(d, dict) and d.get("type") == "assistant" else None
+        if isinstance(m, dict) and isinstance(m.get("usage"), dict):
+            by_id[str(m.get("id") or len(by_id))] = m["usage"]
+    keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
+    return {k: sum(int(u.get(k) or 0) for u in by_id.values()) for k in keys}
+
+
 def final_result(event: dict) -> dict | None:
     """The run's final summary, flattened to the `--output-format json` shape that cloud._parse reads."""
     if event.get("type") == "result":

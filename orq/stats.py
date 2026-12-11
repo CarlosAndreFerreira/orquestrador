@@ -12,6 +12,7 @@ from collections import Counter
 
 ROUND_KINDS = ("local_round", "cloud_round")
 KINDS = ("round", "check", "probe") + ROUND_KINDS          # the events rounds() reads
+CLOUD_KINDS = ("advisor", "cloud_round", "review", "acceptance_review")   # the events cloud_tokens() reads
 
 
 def _detail(e: dict) -> dict:
@@ -87,3 +88,42 @@ def summarize(rs: list[dict], tasks: list[dict]) -> dict:
     return {"rounds": len(rs), "legacy_rounds": sum(bool(r["legacy"]) for r in rs),
             "tasks": len({(r["run"], r["task"]) for r in rs}), "by_model": by_model, "after_repeat": after,
             "task_outcomes": dict(Counter(t["status"] for t in tasks))}
+
+
+def cloud_tokens(events: list[dict], tasks: list[dict]) -> dict:
+    """Cloud tokens per agent, and per task that passed: `per_passed_task` is what the passed tasks used,
+    `all_per_passed_task` is everything spent (failures included) over the passed tasks: what one delivered
+    task cost.
+
+    `fresh_in` is input without cache reads: cache reads are billed at a fraction of fresh input, so totals that
+    include them overstate the cost. Events older than the cache split have no `cache_read`; they are counted in
+    `tokens_in` but not in `fresh_in`, and `events_without_split` says how many there are."""
+    passed = {(t["run_id"], t["task_id"]) for t in tasks if t["status"] == "passed"}
+    by_agent: dict[str, dict] = {}
+    for e in events:
+        if (e["outcome"] or "").startswith("skipped"):
+            continue                       # a budget skip made no call
+        d = _detail(e)
+        a = by_agent.setdefault(e["agent"] or "?", {"calls": 0, "tokens_in": 0, "fresh_in": 0, "tokens_out": 0,
+                                                    "events_without_split": 0, "_passed": {}})
+        a["calls"] += 1
+        a["tokens_in"] += e["tokens_in"] or 0
+        a["tokens_out"] += e["tokens_out"] or 0
+        if "cache_read" in d:
+            a["fresh_in"] += (e["tokens_in"] or 0) - int(d["cache_read"] or 0)
+        else:
+            a["events_without_split"] += 1
+        key = (e["run_id"], e["task_id"])
+        if key in passed:
+            p = a["_passed"].setdefault(key, [0, 0])
+            p[0] += e["tokens_in"] or 0
+            p[1] += e["tokens_out"] or 0
+    n = len(passed)
+    for a in by_agent.values():
+        spent = a.pop("_passed")
+        a["per_passed_task"] = {"tasks": n,
+                                "tokens_in": round(sum(v[0] for v in spent.values()) / n) if n else None,
+                                "tokens_out": round(sum(v[1] for v in spent.values()) / n) if n else None}
+        a["all_per_passed_task"] = {"tokens_in": round(a["tokens_in"] / n) if n else None,
+                                    "tokens_out": round(a["tokens_out"] / n) if n else None}
+    return by_agent
