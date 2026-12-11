@@ -106,6 +106,10 @@ DEFAULTS: dict = {
     # stall_s: stream-json executors (pi, claude, agy): stop when the CLI sends no event for this long.
     # first_edit_s: stop a round if no file changes within N s (0 = disabled).
     "supervisor": {"loop_repeat": 3, "idle_s": 240, "first_edit_s": 420, "stall_s": 600},
+    # plan: warn when a task names a file longer than this without an anchor (file:LINE or file::symbol). On
+    # real tasks (2026-12-01..07) the failures clustered in tasks naming files of 3,000+ lines, and in one of them
+    # the executor spent three 900 s rounds reading such a file without an edit. A warning, not a rule.
+    "plan": {"max_file_lines": 2000},
     # ro/rw: extra paths visible in the sandbox (toolchains, a shared build cache). env: extra variables.
     "sandbox": {"enabled": True, "ro": [], "rw": [], "env": {}},
     # Which AQP skill the prompt asks for at each stage (skills are installed in the repo or user profile).

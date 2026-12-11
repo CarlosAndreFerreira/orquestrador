@@ -24,7 +24,7 @@ from pathlib import Path
 
 from orq import cloud, pi, policy, sandbox, verify
 from orq.opencode import LoopDetector, OcServer, run_round
-from orq.plan import Plan, Task
+from orq.plan import Plan, Task, split_anchor
 from orq.resources import MemoryManager
 from orq.state import State
 
@@ -134,6 +134,9 @@ def exec_prompt(task: Task, skill: str, history: list[str], hint: str | None,
     parts.append("Check your work with:\n" + "\n".join(f"  {g}" for g in task.gate))
     if task.files:
         parts.append("Files likely involved: " + ", ".join(task.files))
+        if any(split_anchor(f)[1] for f in task.files):
+            parts.append("A file given as path:LINE-LINE or path::name: start there and read around it; "
+                         "do not read the whole file first.")
     if skill:
         parts.append(f"If the `{skill}` skill is available, follow it.")
     parts.append(RULES)

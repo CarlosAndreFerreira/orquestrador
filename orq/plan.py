@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,3 +72,26 @@ def load(path: str | Path, repo: Path) -> Plan:
                           bool(acc.get("network", False))))
         done.add(tid)
     return Plan(str(d.get("title", path.stem)), str(d.get("base", "HEAD")), tasks, path)
+
+
+def split_anchor(entry: str) -> tuple[str, str]:
+    """`path:120-180` or `path::symbol` -> (path, anchor); a plain path has no anchor."""
+    path, sep, anchor = entry.partition(":")
+    return (path, anchor.lstrip(":")) if sep and anchor.strip(":") else (entry, "")
+
+
+def lint(plan: Plan, repo: Path, max_lines: int = 2000) -> list[str]:
+    """Warnings, not errors: files a task names that are long and carry no anchor. The executor then has to
+    read the whole file to find where to work, and on a long file that can use a whole round."""
+    out = []
+    for t in plan.tasks:
+        for entry in t.files:
+            path, anchor = split_anchor(entry)
+            if anchor:
+                continue
+            r = subprocess.run(["git", "-C", str(repo), "show", f"{plan.base}:{path}"], capture_output=True)
+            n = r.stdout.count(b"\n") if r.returncode == 0 else 0      # a new file has nothing to read yet
+            if n > max_lines:
+                out.append(f"task {t.id}: {path} has {n} lines and no anchor; name where to work, e.g. "
+                           f"'{path}:LINE-LINE' or '{path}::function_name'")
+    return out

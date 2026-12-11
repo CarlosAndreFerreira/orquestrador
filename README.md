@@ -180,6 +180,11 @@ bin/orq doctor
    Checks run with no network. If the hidden tests need it (for example, they connect to a public host), add
    `"network": true` to the task's `acceptance`. Only the acceptance check gets the network; the executor and
    the gate never do.
+
+   In `files`, point at where the work is in a long file: `"crates/app/src/lib.rs::build_menu"` (a function)
+   or `"crates/app/src/lib.rs:1200-1260"` (lines). `orq run` warns when a task names a file longer than
+   `plan.max_file_lines` (2000) without such an anchor. On real tasks, the failures clustered in tasks that
+   named files of more than 3,000 lines, where the executor could spend whole rounds reading.
 2. **Run it:**
 
    ```bash

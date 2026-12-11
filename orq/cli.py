@@ -39,12 +39,15 @@ def start_run(cfg: dict, plan_path: str, repo: str, detach: bool, config_path: s
     repo_p = Path(repo).resolve()
     if subprocess.run(["git", "-C", str(repo_p), "rev-parse", "--git-dir"], capture_output=True).returncode:
         raise SystemExit(f"{repo_p} is not a git repository")
-    plan_mod.load(plan_path, repo_p)                    # validate before anything starts
+    plan = plan_mod.load(plan_path, repo_p)             # validate before anything starts
     st, run_id = _state(cfg), new_run_id()
     warn = shared_build_dir_warning(cfg, st, str(repo_p))
     if warn:
         print(warn, file=sys.stderr)
     st.add_run(run_id, str(Path(plan_path).resolve()), str(repo_p))
+    for w in plan_mod.lint(plan, repo_p, cfg.get("plan", {}).get("max_file_lines", 2000)):
+        print(f"warning: {w}", file=sys.stderr)
+        st.event("plan_warning", run_id, w.split(":")[0].removeprefix("task "), outcome=w[:500])
     if not detach:
         _work(cfg, run_id)
         return run_id

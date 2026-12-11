@@ -490,6 +490,27 @@ class PlanTest(unittest.TestCase):
             plan.load(p, repo)
 
 
+    def test_lint_warns_on_long_files_without_an_anchor(self):
+        repo = git_repo({"big.rs": "x\n" * 2500, "small.rs": "x\n" * 10})
+        p = repo.parent / f"{repo.name}-plan.json"
+        p.write_text(json.dumps({"tasks": [
+            {"id": "a", "goal": "g", "gate": ["true"], "files": ["big.rs", "small.rs", "new.rs"]},
+            {"id": "b", "goal": "g", "gate": ["true"], "files": ["big.rs:100-180", "big.rs::parse"]}]}))
+        warns = plan.lint(plan.load(p, repo), repo, max_lines=2000)
+        self.assertEqual(len(warns), 1)                       # anchored, short and new files do not warn
+        self.assertTrue(warns[0].startswith("task a: big.rs has 2500 lines"))
+
+    def test_split_anchor(self):
+        self.assertEqual(plan.split_anchor("a/b.rs:10-20"), ("a/b.rs", "10-20"))
+        self.assertEqual(plan.split_anchor("a/b.rs::run"), ("a/b.rs", "run"))
+        self.assertEqual(plan.split_anchor("a/b.rs"), ("a/b.rs", ""))
+
+    def test_anchored_files_tell_the_executor_where_to_start(self):
+        from orq.engine import exec_prompt
+        t = plan.Task("t", "g", [], ["true"], files=["big.rs::parse"])
+        self.assertIn("start there", exec_prompt(t, "", [], None))
+        self.assertNotIn("start there", exec_prompt(plan.Task("t", "g", [], ["true"], files=["a.rs"]), "", [], None))
+
 class FailureSummaryTest(unittest.TestCase):
     def summary(self, out):
         from orq.engine import failure_summary
