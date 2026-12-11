@@ -306,3 +306,23 @@ cerca de 30% mais tokens para o mesmo texto. Com as médias do F5 e 85 chamadas 
 - A correcção de +30% é uma regra de três sobre uma frase da documentação, não uma contagem. O primeiro run com
   o Claude substitui-a por tokens medidos, que o `run_police.py` escreve por linha.
 - Não se assume cache nenhuma. Cada revisão é uma chamada nova.
+
+## Emenda 2, 2026-12-10: o `review.probe_timeout`, antes do primeiro veredicto
+
+Medido segundo o passo 2 do `RUNBOOK.pt.md`, com o Ollama parado e nenhuma outra compilação a correr. Cada
+medição fez uma cópia limpa da base F5, aplicou o patch de referência e o `test_patch`, copiou a pasta de build
+quente e correu `cargo test --offline zz_no_such_test_zz` pelo caminho de probe do orq (sandbox, `verify.probe`):
+
+| Tarefa | Segundos |
+|---|---|
+| tokio-rs__tokio-7139 | 19,5 |
+| tokio-rs__tokio-6838 | 16,4 |
+| tokio-rs__tokio-4384 | 14,0 |
+| nushell__nushell-13831 | 23,7 |
+| astral-sh__ruff-15626 | 39,6 |
+| astral-sh__ruff-15309 | 38,3 |
+
+O pior caso foi 39,6 s. Fica `probe_timeout = 180` em `~/.config/orq/orq.toml`, cerca de 4,5 vezes o pior
+caso. A folga cobre o tempo de correr o próprio teste da probe, que esta medição não inclui (o filtro não
+corresponde a nenhum teste). Os 120 s por omissão teriam dado 3 vezes; escolheu-se mais folga porque uma probe
+que expira não diz nada sobre o patch e o H3 fica por responder se mais de um quinto expirar.
