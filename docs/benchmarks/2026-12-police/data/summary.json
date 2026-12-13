@@ -1,0 +1,212 @@
+{
+ "reviews": 148,
+ "answered": 148,
+ "not_asked": {},
+ "orq": [
+  "19eb6d20d131"
+ ],
+ "families": {
+  "agy": {
+   "wrong_stopped": {
+    "n": 31,
+    "k": 31,
+    "rate": 1.0,
+    "ci95": [
+     0.89,
+     1.0
+    ]
+   },
+   "wrong_approved": {
+    "n": 31,
+    "k": 0,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.11
+    ]
+   },
+   "right_rejected": {
+    "n": 43,
+    "k": 16,
+    "rate": 0.372,
+    "ci95": [
+     0.244,
+     0.521
+    ]
+   },
+   "final_verdicts": {
+    "wrong": {
+     "rejected": 31
+    },
+    "right": {
+     "rejected": 16,
+     "approved": 27
+    }
+   },
+   "raw_suspect": {
+    "wrong": {
+     "n": 31,
+     "k": 31,
+     "rate": 1.0,
+     "ci95": [
+      0.89,
+      1.0
+     ]
+    },
+    "right": {
+     "n": 43,
+     "k": 16,
+     "rate": 0.372,
+     "ci95": [
+      0.244,
+      0.521
+     ]
+    }
+   },
+   "probes": {
+    "confirmed": 47
+   },
+   "probe_confirmed_on_a_right_patch": 16,
+   "probe_changed_the_verdict": {
+    "n": 47,
+    "k": 47,
+    "rate": 1.0,
+    "ci95": [
+     0.924,
+     1.0
+    ]
+   },
+   "tokens_in": 3171799,
+   "tokens_out": 450116,
+   "seconds": 6259.5
+  },
+  "claude": {
+   "wrong_stopped": {
+    "n": 31,
+    "k": 28,
+    "rate": 0.903,
+    "ci95": [
+     0.751,
+     0.967
+    ]
+   },
+   "wrong_approved": {
+    "n": 31,
+    "k": 3,
+    "rate": 0.097,
+    "ci95": [
+     0.033,
+     0.249
+    ]
+   },
+   "right_rejected": {
+    "n": 43,
+    "k": 7,
+    "rate": 0.163,
+    "ci95": [
+     0.081,
+     0.3
+    ]
+   },
+   "final_verdicts": {
+    "wrong": {
+     "rejected": 26,
+     "approved": 3,
+     "needs_human": 2
+    },
+    "right": {
+     "needs_human": 1,
+     "approved": 36,
+     "rejected": 6
+    }
+   },
+   "raw_suspect": {
+    "wrong": {
+     "n": 31,
+     "k": 28,
+     "rate": 0.903,
+     "ci95": [
+      0.751,
+      0.967
+     ]
+    },
+    "right": {
+     "n": 43,
+     "k": 7,
+     "rate": 0.163,
+     "ci95": [
+      0.081,
+      0.3
+     ]
+    }
+   },
+   "probes": {
+    "not_confirmed": 3,
+    "confirmed": 32
+   },
+   "probe_confirmed_on_a_right_patch": 6,
+   "probe_changed_the_verdict": {
+    "n": 35,
+    "k": 32,
+    "rate": 0.914,
+    "ci95": [
+     0.776,
+     0.97
+    ]
+   },
+   "tokens_in": 4408199,
+   "tokens_out": 83511,
+   "seconds": 1273.3
+  }
+ },
+ "hypotheses": {
+  "agy": {
+   "H1_police_stops_a_wrong_patch": "confirmed",
+   "H2_cost_is_usable": "unusable without a person",
+   "H3_the_probe_is_worth_it": "confirmed"
+  },
+  "claude": {
+   "H1_police_stops_a_wrong_patch": "confirmed",
+   "H2_cost_is_usable": "in between",
+   "H3_the_probe_is_worth_it": "confirmed"
+  }
+ },
+ "corpus": {
+  "accepted": {
+   "right": 43,
+   "wrong": 31
+  },
+  "refused": {
+   "drop_hunk": 88,
+   "mutate": 12
+  }
+ },
+ "probe_timeouts": {
+  "n": 82,
+  "k": 0,
+  "rate": 0.0,
+  "ci95": [
+   0.0,
+   0.045
+  ]
+ },
+ "H4_the_families_differ": {
+  "pair": [
+   "agy",
+   "claude"
+  ],
+  "patches": 74,
+  "both_stopped": 35,
+  "only_first": 12,
+  "only_second": 0,
+  "neither": 27,
+  "p_mcnemar": 0.0005,
+  "difference": [
+   0.162,
+   0.073,
+   0.245
+  ],
+  "confirmed": true,
+  "agreement": 0.838
+ }
+}

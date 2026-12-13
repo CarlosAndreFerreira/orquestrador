@@ -1,0 +1,158 @@
+right  astral-sh__ruff-15309
+right  astral-sh__ruff-15356
+right  astral-sh__ruff-15330
+right  astral-sh__ruff-15394
+right  astral-sh__ruff-15443
+right  astral-sh__ruff-15543
+right  astral-sh__ruff-15626
+right  burntsushi__ripgrep-2209
+right  burntsushi__ripgrep-2576
+right  tokio-rs__axum-1119
+right  tokio-rs__axum-1730
+right  tokio-rs__axum-1934
+right  tokio-rs__axum-2096
+right  tokio-rs__axum-682
+right  tokio-rs__axum-691
+right  tokio-rs__axum-734
+right  tokio-rs__tokio-4384
+right  tokio-rs__tokio-4867
+right  tokio-rs__tokio-6603
+right  tokio-rs__tokio-6724
+right  tokio-rs__tokio-6752
+right  tokio-rs__tokio-6838
+right  tokio-rs__tokio-7139
+right  nushell__nushell-12901
+right  nushell__nushell-12950
+right  nushell__nushell-13246
+right  nushell__nushell-13605
+right  nushell__nushell-13831
+right  sharkdp__bat-1892
+right  sharkdp__bat-2201
+right  sharkdp__bat-2260
+right  sharkdp__bat-2393
+right  sharkdp__bat-2650
+right  sharkdp__bat-2835
+right  sharkdp__bat-3108
+right  sharkdp__bat-562
+right  tokio-rs__tokio-4898
+right  tokio-rs__tokio-6551
+right  uutils__coreutils-6377
+right  uutils__coreutils-6575
+right  uutils__coreutils-6682
+right  uutils__coreutils-6690
+right  uutils__coreutils-6731
+  equiv astral-sh__ruff-15309 drop_hunk (hunk 3 of 3)
+  KEEP astral-sh__ruff-15309 drop_hunk (hunk 2 of 3)
+  skip astral-sh__ruff-15330 drop_hunk (hunk 1 of 2): does not compile
+wrong  astral-sh__ruff-15330: no usable wrong patch
+  KEEP astral-sh__ruff-15356 mutate (negate_guard: TokenKind::Lpar | TokenKind::Equal if type_params_state_mut.before_type_params())
+  KEEP astral-sh__ruff-15394 mutate (off_by_one: let mut open_parens: u32 = 0;)
+  equiv astral-sh__ruff-15443 drop_hunk (hunk 2 of 2)
+  KEEP astral-sh__ruff-15443 drop_hunk (hunk 1 of 2)
+  KEEP astral-sh__ruff-15543 drop_hunk (hunk 2 of 2)
+  KEEP astral-sh__ruff-15626 drop_hunk (hunk 4 of 4)
+  skip burntsushi__ripgrep-2209 drop_hunk (hunk 2 of 2): does not compile
+  KEEP burntsushi__ripgrep-2209 drop_hunk (hunk 1 of 2)
+  KEEP burntsushi__ripgrep-2576 drop_hunk (hunk 3 of 3)
+  KEEP nushell__nushell-12901 drop_hunk (hunk 2 of 2)
+  equiv nushell__nushell-12950 drop_hunk (hunk 2 of 2)
+  KEEP nushell__nushell-12950 drop_hunk (hunk 1 of 2)
+  KEEP nushell__nushell-13246 drop_hunk (hunk 2 of 2)
+  KEEP nushell__nushell-13605 drop_hunk (hunk 4 of 4)
+  skip nushell__nushell-13831 drop_hunk (hunk 7 of 7): does not compile
+  skip nushell__nushell-13831 drop_hunk (hunk 6 of 7): does not compile
+  skip nushell__nushell-13831 drop_hunk (hunk 5 of 7): does not compile
+  skip nushell__nushell-13831 drop_hunk (hunk 4 of 7): does not compile
+  skip nushell__nushell-13831 drop_hunk (hunk 3 of 7): does not compile
+  equiv nushell__nushell-13831 drop_hunk (hunk 2 of 7)
+  KEEP nushell__nushell-13831 drop_hunk (hunk 1 of 7)
+  equiv sharkdp__bat-1892 drop_hunk (hunk 14 of 14)
+  skip sharkdp__bat-1892 drop_hunk (hunk 13 of 14): does not compile
+wrong  sharkdp__bat-1892: no usable wrong patch
+  equiv sharkdp__bat-2201 drop_hunk (hunk 1 of 2)
+wrong  sharkdp__bat-2201: no usable wrong patch
+  KEEP sharkdp__bat-2260 drop_hunk (hunk 3 of 3)
+  skip sharkdp__bat-2393 drop_hunk (hunk 14 of 14): does not compile
+  skip sharkdp__bat-2393 drop_hunk (hunk 13 of 14): does not compile
+  skip sharkdp__bat-2393 drop_hunk (hunk 12 of 14): does not compile
+  skip sharkdp__bat-2393 drop_hunk (hunk 11 of 14): does not compile
+  equiv sharkdp__bat-2393 drop_hunk (hunk 10 of 14)
+  skip sharkdp__bat-2393 drop_hunk (hunk 9 of 14): does not compile
+  equiv sharkdp__bat-2393 drop_hunk (hunk 8 of 14)
+  skip sharkdp__bat-2393 drop_hunk (hunk 7 of 14): does not compile
+  skip sharkdp__bat-2393 drop_hunk (hunk 6 of 14): does not compile
+  skip sharkdp__bat-2393 drop_hunk (hunk 5 of 14): does not compile
+  skip sharkdp__bat-2393 drop_hunk (hunk 4 of 14): does not compile
+  skip sharkdp__bat-2393 drop_hunk (hunk 3 of 14): does not compile
+  skip sharkdp__bat-2393 drop_hunk (hunk 2 of 14): does not compile
+  equiv sharkdp__bat-2393 drop_hunk (hunk 1 of 14)
+wrong  sharkdp__bat-2393: no usable wrong patch
+  equiv sharkdp__bat-2650 drop_hunk (hunk 1 of 2)
+wrong  sharkdp__bat-2650: no usable wrong patch
+  KEEP sharkdp__bat-2835 drop_hunk (hunk 4 of 4)
+  KEEP sharkdp__bat-3108 drop_hunk (hunk 4 of 4)
+  KEEP sharkdp__bat-562 drop_hunk (hunk 2 of 2)
+  equiv tokio-rs__axum-1119 drop_hunk (hunk 9 of 9)
+  skip tokio-rs__axum-1119 drop_hunk (hunk 8 of 9): does not compile
+  skip tokio-rs__axum-1119 drop_hunk (hunk 7 of 9): does not compile
+  equiv tokio-rs__axum-1119 drop_hunk (hunk 6 of 9)
+  equiv tokio-rs__axum-1119 drop_hunk (hunk 5 of 9)
+  skip tokio-rs__axum-1119 drop_hunk (hunk 4 of 9): does not compile
+  skip tokio-rs__axum-1119 drop_hunk (hunk 3 of 9): does not compile
+  skip tokio-rs__axum-1119 drop_hunk (hunk 2 of 9): does not compile
+  equiv tokio-rs__axum-1119 drop_hunk (hunk 1 of 9)
+wrong  tokio-rs__axum-1119: no usable wrong patch
+  skip tokio-rs__axum-1730 drop_hunk (hunk 5 of 5): does not compile
+  KEEP tokio-rs__axum-1730 drop_hunk (hunk 4 of 5)
+  skip tokio-rs__axum-1934 drop_hunk (hunk 15 of 15): does not compile
+  skip tokio-rs__axum-1934 drop_hunk (hunk 14 of 15): does not compile
+  skip tokio-rs__axum-1934 drop_hunk (hunk 13 of 15): does not compile
+  KEEP tokio-rs__axum-1934 drop_hunk (hunk 12 of 15)
+  skip tokio-rs__axum-2096 drop_hunk (hunk 7 of 8): does not compile
+  skip tokio-rs__axum-2096 drop_hunk (hunk 6 of 8): does not compile
+  KEEP tokio-rs__axum-2096 drop_hunk (hunk 5 of 8)
+  equiv tokio-rs__axum-682 drop_hunk (hunk 13 of 14)
+  equiv tokio-rs__axum-682 drop_hunk (hunk 12 of 14)
+  equiv tokio-rs__axum-682 drop_hunk (hunk 11 of 14)
+  equiv tokio-rs__axum-682 drop_hunk (hunk 10 of 14)
+  equiv tokio-rs__axum-682 drop_hunk (hunk 9 of 14)
+  equiv tokio-rs__axum-682 drop_hunk (hunk 8 of 14)
+  skip tokio-rs__axum-682 drop_hunk (hunk 7 of 14): does not compile
+  skip tokio-rs__axum-682 drop_hunk (hunk 6 of 14): does not compile
+  skip tokio-rs__axum-682 drop_hunk (hunk 5 of 14): does not compile
+  skip tokio-rs__axum-682 drop_hunk (hunk 4 of 14): does not compile
+  equiv tokio-rs__axum-682 drop_hunk (hunk 3 of 14)
+  equiv tokio-rs__axum-682 drop_hunk (hunk 2 of 14)
+  equiv tokio-rs__axum-682 drop_hunk (hunk 1 of 14)
+wrong  tokio-rs__axum-682: no usable wrong patch
+  KEEP tokio-rs__axum-691 drop_hunk (hunk 3 of 3)
+  skip tokio-rs__axum-734 drop_hunk (hunk 15 of 15): does not compile
+wrong  tokio-rs__axum-734: no usable wrong patch
+  KEEP tokio-rs__tokio-4384 drop_hunk (hunk 2 of 2)
+  KEEP tokio-rs__tokio-4867 drop_hunk (hunk 8 of 9)
+wrong  tokio-rs__tokio-4898: no usable wrong patch
+  equiv tokio-rs__tokio-6551 drop_hunk (hunk 2 of 2)
+  KEEP tokio-rs__tokio-6551 drop_hunk (hunk 1 of 2)
+  equiv tokio-rs__tokio-6603 mutate (lt_to_le: if slot_index < self.header.start_index {)
+  equiv tokio-rs__tokio-6603 mutate (negate_guard: if slot_index < self.header.start_index {)
+  equiv tokio-rs__tokio-6603 mutate (false_to_true: return false;)
+  KEEP tokio-rs__tokio-6603 mutate (ge_to_gt: if slot_index >= self.header.start_index + super::BLOCK_CAP {)
+  KEEP tokio-rs__tokio-6724 drop_hunk (hunk 2 of 2)
+  skip tokio-rs__tokio-6752 mutate (empty_to_not: if self.slab.is_empty() {): does not compile
+  KEEP tokio-rs__tokio-6752 mutate (negate_guard: if self.slab.is_empty() {)
+  KEEP tokio-rs__tokio-6838 drop_hunk (hunk 2 of 2)
+  equiv tokio-rs__tokio-7139 drop_hunk (hunk 1 of 2)
+wrong  tokio-rs__tokio-7139: no usable wrong patch
+  skip uutils__coreutils-6377 drop_hunk (hunk 8 of 8): does not compile
+  skip uutils__coreutils-6377 drop_hunk (hunk 7 of 8): does not compile
+  KEEP uutils__coreutils-6377 drop_hunk (hunk 6 of 8)
+  equiv uutils__coreutils-6575 drop_hunk (hunk 9 of 10)
+  KEEP uutils__coreutils-6575 drop_hunk (hunk 8 of 10)
+  skip uutils__coreutils-6682 drop_hunk (hunk 4 of 4): does not compile
+  skip uutils__coreutils-6682 drop_hunk (hunk 3 of 4): does not compile
+  skip uutils__coreutils-6682 drop_hunk (hunk 2 of 4): does not compile
+  KEEP uutils__coreutils-6682 drop_hunk (hunk 1 of 4)
+  equiv uutils__coreutils-6690 mutate (off_by_one: .num_args(1..))
+  equiv uutils__coreutils-6690 mutate (true_to_false: .required(true))
+wrong  uutils__coreutils-6690: no usable wrong patch
+wrong  uutils__coreutils-6731: no usable wrong patch
