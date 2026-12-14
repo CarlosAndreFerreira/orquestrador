@@ -154,6 +154,15 @@ plan.json ──▶ orq (máquina de estados, SQLite)
   | Passou, e com risco, escalada ou sem testes escondidos | revisor: agy, ou o Claude se o autor for da Google | Nunca da família do autor |
   | Depois de uma falha | cada verificação falhada fica como evento no estado SQLite do orq (modelo, fase, saída) | Dados para o routing; escrever no playbook do AQP **ainda não está construído** |
 
+- **O que o `review.when = "high_risk"` por omissão deixa passar.** A regra de risco só dá risco alto se o
+  patch mexer em mais de `review.max_lines` (300) linhas ou tocar numa entrada de `risk_paths`. Medido sobre o
+  corpo C1 da F6 com a própria `policy.risk` do orq
+  ([`code/risk_gate.py`](docs/benchmarks/2026-12-police/code/risk_gate.py)): **nenhum dos 74 patches chega ao
+  limiar** - o maior tem 213 linhas alteradas e a mediana dos errados é 8 - por isso, com testes de aceitação
+  presentes, **0 dos 31 patches errados seria revisto**. A F5 disse o mesmo pelo outro lado: os 11 patches
+  errados do braço A0 foram todos classificados como risco baixo e saltados. Em tarefas deste tamanho a taxa de
+  deteção do revisor só se alcança pelo `require_without_acceptance`, por escalada, ou com o `always`.
+
 - **O que custa pôr `review.when = "always"`.** Medido no braço C1 da F6, em defeitos semeados (`docs/benchmarks/2026-12-police`). Sobre 43 patches certos, o agy rejeitou 16 (37%) e o Claude 6, mais 1 mandado para uma pessoa (16% parados). **A sonda não filtra estes casos:** confirmou os 16 do agy e 6 dos 7 do Claude, porque um revisor que já decidiu que o patch está errado escreve uma sonda que falha nele. E os patches certos aqui são commits de mantenedor - limpos, mínimos, idiomáticos - por isso esta taxa é um **mínimo**, não um máximo: um diff de 200 linhas de um modelo dá ao revisor muito mais razões para desconfiar. Liga o `always` onde um patch errado custa mais do que um patch certo parado, e lê as rejeições.
 
 - **Memória:** esta máquina tem memória unificada, ou seja, o CPU e a GPU partilham os 128 GB. Antes de

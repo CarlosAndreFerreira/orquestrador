@@ -148,6 +148,14 @@ plan.json ──▶ orq (state machine, SQLite)
   | Passed, and risky, escalated or without hidden tests | reviewer: agy, or Claude if the author is Google | Never the author's family |
   | After a failure | every failed check is an event in orq's SQLite state (model, stage, output) | Data for routing; writing to the AQP playbook is **not built yet** |
 
+- **What the default `review.when = "high_risk"` lets through.** The risk rule calls a patch high risk only
+  when it changes more than `review.max_lines` (300) lines or touches a `risk_paths` entry. Measured over F6's
+  C1 corpus with orq's own `policy.risk` ([`code/risk_gate.py`](docs/benchmarks/2026-12-police/code/risk_gate.py)):
+  **none of the 74 patches reaches the threshold** - the largest is 213 changed lines, the median wrong patch is
+  8 - so with acceptance tests present **0 of the 31 wrong patches would be reviewed**. F5 found the same from
+  the other side: all 11 wrong patches in arm A0 were rated low risk and skipped. On tasks of this size the
+  reviewer's detection rate is only reachable through `require_without_acceptance`, escalation, or `always`.
+
 - **What `review.when = "always"` costs.** Measured in F6's C1 arm, on seeded defects (`docs/benchmarks/2026-12-police`). Over 43 correct patches, agy rejected 16 of them (37%) and Claude 6, with 1 more sent to a person (16% stopped). **The probe does not filter these out:** it confirmed all 16 of agy's and 6 of Claude's 7, because a reviewer that has decided a patch is wrong writes a probe that fails on it. And the correct patches here are maintainer commits - clean, minimal, idiomatic - so this rate is a **floor**, not a ceiling: a 200-line diff from a model gives a reviewer more to be suspicious of. Turn `always` on where a wrong patch costs more than a stopped correct one, and read the rejections.
 
 - **Memory:** this machine has unified memory, so the CPU and GPU share 128 GB. Before a model is loaded,

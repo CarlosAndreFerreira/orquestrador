@@ -40,6 +40,11 @@ decision rules were fixed in the protocol before the runs; `analyze.py` and this
   only when both families stop" gives exactly Claude's numbers - 28 of 31 wrong, 7 of 43 correct - at twice the
   calls. If you want Claude's trade-off, use Claude.
 
+- **And on this corpus the reviewer would never be called.** With the default `review.when = "high_risk"`
+  and acceptance tests present, orq's own risk rule sends **0 of the 31 wrong patches** to a reviewer: no
+  patch here reaches the 300-line threshold. Every number above is reachable only through
+  `require_without_acceptance`, escalation, or `always`. See [the gate in front of the reviewer](#the-gate-in-front-of-the-reviewer).
+
 What this means for orq: the reviewer works as a second line and should stay there. With `review.when = "always"`
 and agy, more than a third of correct patches stop, and the probe will not bring that down. The pre-registered
 consequence of H2 not being confirmed - the false-alarm number goes in the README - has been applied; the
@@ -119,6 +124,37 @@ The four-way split the protocol asked for, crossed with the truth:
 
 agy's probe confirmed every single suspicion it had, right or wrong. As a check on the reviewer it did nothing at
 all here.
+
+### The gate in front of the reviewer
+
+Everything above measures the reviewer once it is called. Whether it is called is a different decision, and on
+this corpus it is the one that decides the outcome. With the default `review.when = "high_risk"`,
+`policy.needs_review` asks for a review only when the risk is high, when the task escalated, or when there are
+no acceptance tests; and `policy.risk` calls a patch high risk only when it changes more than
+`review.max_lines` lines (300) or touches a path in `review.risk_paths`.
+
+[`code/risk_gate.py`](code/risk_gate.py) runs orq's own two functions over this corpus - no models, no sandbox,
+a second to run:
+
+| label | patches | high risk | reviewed, acceptance tests present | reviewed, none |
+|---|---|---|---|---|
+| right | 43 | 1 | 1 | 43 |
+| wrong | 31 | **0** | **0** | 31 |
+
+**No patch in the corpus reaches the threshold.** The largest is 213 changed lines against a limit of 300; the
+median wrong patch is 8. The one high-risk patch is a correct one, caught by `risk_paths` on
+`examples/oauth/Cargo.toml`.
+
+So in the configuration a user ends up with once a task has acceptance tests, not one of these 31 wrong patches
+would be reviewed at all, and agy's 31 out of 31 would never happen. F5 said the same with the numbers it had:
+all 11 patches the judge failed in arm A0 were rated low risk and skipped. Two corpora, built differently, agree
+that at this patch size the size-based rule is inert.
+
+This measurement is construction-independent, which the rest of C1 is not: it compares the patches against a
+fixed threshold of 300, and both the right and the wrong ones are far below it. What cannot be done on C1 is the
+opposite exercise - looking for a rule that would separate the two - because 27 of the 31 wrong patches were made
+by dropping a hunk and are therefore smaller than the patch they came from. Any rule fitted here would be fitted
+to how the corpus was made. That study waits for C2, and amendment 4 fixes its decision rules before C2 runs.
 
 ### By repository and by task date
 
@@ -203,7 +239,11 @@ These follow from the results; only the first was pre-registered.
    (`review.retry_rejected`); nothing here suggests widening what a probe is allowed to decide on its own.
 4. **Do not ask a second family in the hope of fewer false alarms.** Claude stopped nothing agy let through, so
    requiring both to stop reproduces Claude alone at twice the cost.
-5. **There is no local reviewer.** `policy.reviewers` returns `("agy", "claude")` filtered by family, both of them
+5. **Measure the gate, not only the police.** On this corpus the risk rule reviews none of the wrong
+   patches, so the detection rate is unreachable in the default configuration. Amendment 4 fixes, before
+   C2 runs, what the gate's coverage on real executor patches decides, and records that `max_lines` will
+   not be tuned on 38 tasks of one benchmark whatever the answer.
+6. **There is no local reviewer.** `policy.reviewers` returns `("agy", "claude")` filtered by family, both of them
    remote, so a machine with no cloud budget has no police at all. If a cloud reviewer raises a false alarm on
    more than a third of clean patches, the bar a local one has to clear is lower than it looked.
 
@@ -217,6 +257,7 @@ python3 build_corpus.py            # C1: builds and filters the patches, writes 
 python3 run_police.py              # orq review over each patch, writes data/verdicts.jsonl; resumable
 python3 analyze.py                 # data/summary.json
 python3 by_repo.py                 # data/by_repo.json, the split of section 7
+python3 risk_gate.py               # what the risk rule would send to a reviewer; no models, a second
 ```
 
 Machine: the F5 one (AMD Ryzen AI MAX+ 395, 128 GB unified memory, CachyOS), because the probes and the gate need

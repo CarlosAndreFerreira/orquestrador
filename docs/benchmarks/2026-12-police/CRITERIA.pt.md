@@ -360,3 +360,46 @@ O `build_corpus_c2.py` nunca correu de ponta a ponta: foi escrito numa máquina 
 modelos. Estão verificados o `--dry-run`, que lista as 38 tarefas medidas, e a construção da linha do corpo em
 quatro casos à mão (resolvida, reprovada, gate não passado, ramo em falta). A corrida do A0 em si fica por
 provar até à primeira tarefa real, e é para isso que o `--limit 1` está no run-book antes das outras 37.
+
+## Emenda 4, 2026-12-14: a porta de risco, com as regras escritas antes do C2
+
+Nenhum veredicto do C2 existe. Esta emenda acrescenta uma medida secundária e as suas regras de decisão, e não
+toca em nenhuma das hipóteses H1 a H4 nem nos seus limiares.
+
+### O que se mede e porquê
+
+A F6 mede o revisor **depois de ser chamado**. Quem decide se é chamado é a `policy.needs_review` com a
+`policy.risk`, e com o `review.when = "high_risk"` por omissão um patch só é revisto se o risco for alto, se a
+tarefa escalou, ou se não houver testes de aceitação. Medido sobre o corpo do C1 com o
+`code/risk_gate.py` (novo, fora do congelamento, sem modelos e determinístico): **nenhum dos 74 patches chega
+às 300 linhas** do `max_lines`, o maior tem 213, e com testes de aceitação presentes seriam revistos 0 dos 31
+patches errados. A F5 já o tinha dito com os seus 11 em 11.
+
+Isto não contamina nada do C1, porque é uma comparação com um limiar fixo e não um rótulo aprendido. O que
+**não** se faz com o C1 é o contrário — procurar a regra que separaria certos de errados — porque 27 dos 31
+errados foram feitos a tirar um hunk e são por construção mais pequenos do que a origem. Uma regra afinada aí
+estaria a aprender a minha construção.
+
+### A medida no C2, e o que ela decide
+
+No corpo do C2, onde os patches errados são do qwen4 e não meus, mede-se a **cobertura da porta**: a fração dos
+patches errados que a `needs_review` manda rever com os valores por omissão e testes de aceitação presentes,
+com intervalo de Wilson a 95%, como o resto do estudo.
+
+- **Limite superior do intervalo abaixo de 50%** → a porta de risco dá-se por **não serve para isto**, e os dois
+  READMEs passam a dizer, com os dois números lado a lado, o que se escolhe entre o `high_risk` (barato, deixa
+  passar esta fração) e o `always` (o custo em falsos alarmes que o C1 mediu).
+- **Limite inferior acima de 50%** → a porta serve, e fica como está.
+- **No meio** → fica por responder, e nada muda.
+
+**O `max_lines` não se afina com estes dados, seja qual for o resultado.** Um limiar escolhido sobre 38 tarefas
+de um benchmark de Rust seria um número com três casas decimais e nenhuma generalidade. Se a porta não servir, o
+que muda é o que o utilizador é informado de que escolhe, não uma constante calibrada à medida da amostra.
+
+### Uma observação menor, sem consequência medida
+
+A `policy.risk` compara os `risk_paths` como subcadeias simples (`tok.lower() in p`), enquanto a `_protected`,
+no mesmo ficheiro, documenta e faz correspondência por componentes inteiros do caminho. Por isso `auth` dá
+positivo em `oauth`, `author` ou `authority`. No corpo do C1 isto não muda número nenhum: o único caminho
+afetado é `examples/oauth/Cargo.toml`, que já daria risco alto pelo `Cargo.toml`. Fica registado como
+divergência entre duas funções do mesmo ficheiro, não como defeito medido.
