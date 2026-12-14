@@ -143,3 +143,29 @@ No `data/FROZEN` mudou **uma linha e só uma**: o hash do próprio `code/freeze.
 `orq-tree` **não foi tocada**, porque voltar a correr o `freeze.py` aqui escreveria a árvore desta máquina e
 perderia o pin que é a razão de o ficheiro existir. As outras oito entradas foram verificadas uma a uma e
 continuam a bater certo.
+
+## Emenda 2, 2026-12-14: o `--check` volta a verificar os ficheiros quando o checkout falta
+
+Nenhuma corrida da F8 existe, e nada do que o protocolo decide muda com esta emenda.
+
+A emenda 1 trocou um erro por outro mais pequeno, mas trocou. Ao transformar o `git` falhado num `SystemExit`
+dentro do `current()`, o `--check` passou a sair antes de comparar fosse o que fosse: numa máquina sem o
+checkout do `LADDER_ORQ`, as nove entradas congeladas deixaram de poder ser verificadas. Antes dizia uma
+mentira sobre uma entrada; depois recusava-se a dizer a verdade sobre as outras oito. Para quem quer auditar o
+estudo a partir do repositório, a segunda é pior: é a verificação inteira que deixa de servir.
+
+Agora o `current()` devolve os hashes e, à parte, a razão de o `orq-tree` faltar. O `--check` compara tudo o
+que tem, escreve `UNREADABLE  orq-tree` com o caminho que falhou, e sai com 1. Escrever um `FROZEN` novo nessa
+situação continua a ser um erro, porque um ficheiro de congelamento sem o pin da árvore é pior do que não ter
+nenhum.
+
+O que o `--check` diz nos três casos, para não haver dúvida sobre qual é qual:
+
+| Situação | Saída | Código |
+|---|---|---|
+| Tudo bate certo | `every frozen file matches` | 0 |
+| Um ficheiro congelado mudou | `CHANGED  <ficheiro>` | 1 |
+| O checkout do orq não se lê | `UNREADABLE  orq-tree` e o caminho que falhou, mais `every other frozen file matches` se o resto bater certo | 1 |
+
+No `data/FROZEN` mudou outra vez **uma linha e só uma**, o hash do próprio `code/freeze.py`, calculado à mão. A
+linha `orq-tree` continua por tocar, pela mesma razão da emenda 1.
