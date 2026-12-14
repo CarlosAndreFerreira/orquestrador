@@ -326,3 +326,37 @@ O pior caso foi 39,6 s. Fica `probe_timeout = 180` em `~/.config/orq/orq.toml`, 
 caso. A folga cobre o tempo de correr o próprio teste da probe, que esta medição não inclui (o filtro não
 corresponde a nenhum teste). Os 120 s por omissão teriam dado 3 vezes; escolheu-se mais folga porque uma probe
 que expira não diz nada sobre o patch e o H3 fica por responder se mais de um quinto expirar.
+
+## Emenda 3, 2026-12-14: como o C2 corre, antes do primeiro patch
+
+O C1 está corrido e analisado; nenhum veredicto do C2 existe. Esta emenda não muda nenhuma hipótese, nenhum
+limiar e nenhuma regra de decisão: escreve as escolhas de execução que a secção 3 deixou por dizer, antes de
+elas poderem ser feitas à medida de um resultado.
+
+### O corpo
+
+O `code/build_corpus_c2.py` (novo, fora do congelamento) corre o braço A0 com o `run_f5.py` **inalterado**, uma
+tarefa de cada vez, e guarda o diff final. Decisões:
+
+- **Rótulo:** o do júri, e só o do júri. Tarefa resolvida → `right`; tarefa reprovada → `wrong`. Não há aqui
+  nenhum julgamento meu, que é a diferença que interessa face ao C1.
+- **`kind`:** `executor`, para as linhas do C2 nunca se poderem confundir com as do C1 (`reference`,
+  `drop_hunk`, `mutate`) se alguma vez acabarem no mesmo ficheiro.
+- **`accepted`:** só um patch que o orq deu como `passed` e cujo diff não está vazio. Um patch que não passou o
+  gate nunca chegaria ao revisor numa corrida a sério, e um diff vazio não é um patch.
+- **`--pilot` em tarefas medidas:** é o que impede o `run_f5.py` de acrescentar estas corridas ao
+  `results.jsonl` da F5. São corridas deste estudo, não resultados daquele.
+
+### Os nomes dos ficheiros
+
+O `run_police.py` e o `analyze.py` estão congelados e usam nomes fixos. O C2 corre portanto no lugar do C1, com
+os ficheiros do C1 arrumados para `*_c1` antes e os do C2 para `*_c2` depois; o `RUNBOOK.pt.md` tem os comandos
+pela ordem. Nenhum destes ficheiros de dados é congelado, por isso nada disto mexe num hash. Preferiu-se isto a
+acrescentar uma opção aos scripts, que obrigaria a mexer em código congelado a meio do estudo.
+
+### O que não está provado
+
+O `build_corpus_c2.py` nunca correu de ponta a ponta: foi escrito numa máquina sem toolchain Rust e sem
+modelos. Estão verificados o `--dry-run`, que lista as 38 tarefas medidas, e a construção da linha do corpo em
+quatro casos à mão (resolvida, reprovada, gate não passado, ramo em falta). A corrida do A0 em si fica por
+provar até à primeira tarefa real, e é para isso que o `--limit 1` está no run-book antes das outras 37.

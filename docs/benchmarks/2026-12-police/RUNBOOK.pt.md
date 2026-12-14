@@ -102,11 +102,82 @@ python3 code/analyze.py
 
 Escreve `data/summary.json`. As regras de decisão já estão lá dentro; não se discutem depois de ver o resultado.
 
-## 6. C2 (só depois de o C1 dizer que vale a pena)
+## 6. C2, o braço que decide
 
-Correr outra vez o braço A0 do F5 nas 38 tarefas medidas, **guardando o diff final** de cada uma com o veredicto
-do júri, e passar esses patches pela mesma polícia. Cerca de 3 h 30 só para as corridas, mais as revisões. É o
-braço que decide: se o C1 e o C2 discordarem, vale o C2.
+Os patches do C2 são os que o qwen4 escreveu mesmo: corre-se outra vez o braço A0 do F5 nas 38 tarefas medidas,
+guarda-se o diff final de cada uma e o rótulo é o do júri — tarefa resolvida é um patch certo, tarefa reprovada
+é um patch errado. Se o C1 e o C2 discordarem, vale o C2 (secção 7 dos critérios).
+
+**Lê primeiro isto.** O `run_police.py` e o `analyze.py` leem e escrevem nomes fixos (`data/corpus.jsonl`,
+`data/verdicts.jsonl`, `data/summary.json`) e são ficheiros congelados: não levam opção nenhuma para apontar a
+outro sítio sem lhes partir o hash. Por isso o C2 corre **no lugar do C1**, e os ficheiros do C1 vão para o lado
+primeiro. Nenhum deles é congelado, por isso arrumá-los não mexe em nada que o `freeze.py` verifique — mas se te
+esqueceres, o `run_police.py` acrescenta as revisões do C2 ao `verdicts.jsonl` do C1 e o `analyze.py` mistura os
+dois num único `summary.json`, sem se queixar. É o erro fácil de cometer e difícil de ver.
+
+### Passo 1: o corpo
+
+```
+cd docs/benchmarks/2026-12-police
+python3 code/build_corpus_c2.py --dry-run     # deve dizer 38 tarefas medidas
+python3 code/build_corpus_c2.py --limit 1     # uma tarefa, ~6 minutos, para leres a linha com os olhos
+python3 code/build_corpus_c2.py               # as outras 37, cerca de 3 h 30
+```
+
+Escreve `data/corpus_c2.jsonl`. Por dentro chama o `run_f5.py` **sem o alterar**, uma tarefa de cada vez, com
+`--arm A0 --pilot --tag c2-<tarefa>`. O `--pilot` está lá por uma razão só: é o que faz o `run_f5.py` não
+acrescentar nada ao `../2026-12-e2e/data/results.jsonl`. Estas corridas não são resultados da F5 e não podem
+cair lá dentro. **Confirma-o** quando acabar:
+
+```
+git status --short ../2026-12-e2e/data/results.jsonl    # tem de vir vazio
+```
+
+Uma tarefa onde o orq não tenha deixado ramo fica registada como saltada, com a razão, em vez de desaparecer.
+Lê as linhas saltadas no fim da corrida: se forem muitas, o corpo do C2 é mais pequeno do que 38 e isso tem de
+ir para as notas.
+
+### Passo 2: arrumar o C1 e instalar o C2
+
+```
+cd data
+mv corpus.jsonl corpus_c1.jsonl && mv verdicts.jsonl verdicts_c1.jsonl && mv summary.json summary_c1.json
+mv by_repo.json by_repo_c1.json
+cp corpus_c2.jsonl corpus.jsonl
+cd ..
+python3 code/freeze.py --check                # continua a dar "every frozen file matches"
+```
+
+### Passo 3: as revisões
+
+```
+python3 code/run_police.py --dry-run          # 38 patches x 2 famílias = 76 revisões
+python3 code/run_police.py
+```
+
+Metade das chamadas do C1, portanto dois a três dias com os limites por omissão, ou um com os limites subidos só
+para o estudo. Vale tudo o que está no passo 4: o script é retomável, pára a família quando o revisor não
+responde, e o limite do dia escreve-se à mão no `data/RUN_NOTES.md` (lacuna 2). O `probe_timeout` fica em 180,
+como no C1, para os dois braços serem comparáveis.
+
+### Passo 4: a análise
+
+```
+python3 code/analyze.py
+python3 code/by_repo.py
+cd data && mv summary.json summary_c2.json && mv by_repo.json by_repo_c2.json && mv corpus.jsonl corpus_c2.jsonl
+```
+
+E no fim ficam os dois braços lado a lado, cada um com o seu `*_c1` e `*_c2`. O relatório (`README.md`) passa a
+ter uma secção para o C2 e, onde o C1 e o C2 discordarem, é o C2 que fica no resumo.
+
+### O que ainda não foi corrido
+
+O `build_corpus_c2.py` nunca correu de ponta a ponta: esta máquina não tem o toolchain Rust nem os modelos. O
+que está verificado é o `--dry-run` (lista as 38 tarefas certas) e a parte que constrói a linha do corpo, por
+casos de teste à mão — tarefa resolvida, tarefa reprovada, gate não passado e ramo em falta. O que falta provar
+é a corrida verdadeira do A0, e é para isso que o `--limit 1` existe: faz uma tarefa, lê a linha, e só depois
+lança as outras.
 
 ## Lacunas conhecidas, antes de correr
 
