@@ -31,41 +31,56 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
-def current() -> dict[str, str]:
+def current() -> tuple[dict[str, str], str | None]:
+    """The hashes as they are now, and why `orq-tree` is missing from them when it is.
+
+    A failing git used to leave an empty string in `orq-tree`, and --check then reported a changed tree: run
+    anywhere but on the machine that holds the LADDER_ORQ checkout and the answer was that the orq under test
+    had been edited. Amendment 1 turned that into an error, which told the truth but gave up on the other nine
+    entries, so the frozen files could no longer be checked anywhere else at all. Now an unreadable checkout is
+    reported as itself and every other entry is still compared (amendment 2, 2026-12-14).
+    """
     text = (BENCH / PROTOCOL).read_text(encoding="utf-8")
     if FREEZE_SECTION not in text:
         raise SystemExit(f"{PROTOCOL}: no section '{FREEZE_SECTION.strip()}'")
     out = {PROTOCOL: sha(text.split(FREEZE_SECTION)[0].encode())}
     out |= {f: sha((BENCH / f).read_bytes()) for f in FILES}
-    # A failing git used to leave an empty string here, and --check then reported a changed tree: run anywhere
-    # but on the machine that holds the LADDER_ORQ checkout and the answer was that the orq under test had been
-    # edited. The two call for different things, so each says its own thing (amendment 1, 2026-12-14).
     tree = subprocess.run(["git", "-C", str(LADDER_ORQ), "rev-parse", "HEAD^{tree}"],
                           capture_output=True, text=True)
     status = subprocess.run(["git", "-C", str(LADDER_ORQ), "status", "--porcelain", "--untracked-files=no"],
                             capture_output=True, text=True)
     for r in (tree, status):
         if r.returncode:
-            raise SystemExit(f"cannot read the orq under test at {LADDER_ORQ}: {r.stderr.strip()[:200]}\n"
-                             f"Set LADDER_ORQ to its checkout. This is not a frozen file that changed.")
+            return out, (f"cannot read the orq under test at {LADDER_ORQ}: {r.stderr.strip()[:200]}\n"
+                         f"Set LADDER_ORQ to its checkout. This is not a frozen file that changed.")
     out["orq-tree"] = tree.stdout.strip() + (" (dirty)" if status.stdout.strip() else "")
-    return out
+    return out, None
 
 
 def main() -> int:
-    cur = current()
+    cur, unreadable = current()
     if "--check" not in sys.argv:
+        if unreadable:        # a FROZEN without the pin would be worse than none
+            raise SystemExit(unreadable)
         FROZEN.parent.mkdir(exist_ok=True)
         FROZEN.write_text(f"# frozen {date.today()}\n" + "".join(f"{v}  {k}\n" for k, v in cur.items()))
         print(f"wrote {FROZEN}")
         return 0
     lines = [ln for ln in FROZEN.read_text().splitlines() if ln and not ln.startswith("#")]
     want = {k: v for v, k in (ln.split("  ", 1) for ln in lines)}
-    bad = [k for k in want if want[k] != cur.get(k)]
+    bad = [k for k in want if k in cur and want[k] != cur[k]]
+    gone = [k for k in want if k not in cur]      # only orq-tree, and only when the checkout is unreadable
     for k in bad:
         print(f"CHANGED  {k}")
-    print("every frozen file matches" if not bad else f"{len(bad)} changed")
-    return 1 if bad else 0
+    for k in gone:
+        print(f"UNREADABLE  {k}")
+    if unreadable:
+        print(unreadable)
+    if bad:
+        print(f"{len(bad)} changed")
+    else:
+        print("every other frozen file matches" if gone else "every frozen file matches")
+    return 1 if bad or gone else 0
 
 
 if __name__ == "__main__":
