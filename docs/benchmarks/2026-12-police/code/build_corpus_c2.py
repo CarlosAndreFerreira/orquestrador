@@ -52,6 +52,20 @@ def f5() -> object:
     return mod
 
 
+def preflight(work: Path) -> list[str]:
+    """What this machine is missing to be the one F5 ran on. The run-book (step 0) says why each matters: the
+    A0 arm clones from base/<task> and copies the warm build dir from targets/<task>, and its supervisor limits
+    were tuned here, so patches produced anywhere else are partly the hardware's and not qwen4's."""
+    problems = []
+    for name in ("base", "targets"):
+        d = work / name
+        n = len(list(d.iterdir())) if d.is_dir() else 0
+        if n < 43:
+            problems.append(f"{d}: {n} of the 43 task folders F5 prepared"
+                            if d.is_dir() else f"{d}: missing")
+    return problems
+
+
 def done_ids() -> set[str]:
     if not OUT.exists():
         return set()
@@ -106,12 +120,19 @@ def main() -> int:
     skip = done_ids()
     todo = [i for i in ids if i not in skip]
 
+    missing = preflight(Path(mod.WORK))
     if args.dry_run:
         print(f"{len(ids)} measured tasks, {len(skip)} already in {OUT.name}, {len(todo)} to run")
+        for m in missing:
+            print(f"  not this machine: {m}")
         for i in todo[:10]:
             print(f"  {i}")
         print("  ..." if len(todo) > 10 else "")
         return 0
+
+    if missing:
+        raise SystemExit("this is not the machine F5 ran on, and C2 only means something there:\n  "
+                         + "\n  ".join(missing) + "\nSee step 0 of RUNBOOK.pt.md.")
 
     for n, tid in enumerate(todo, 1):
         if args.limit and n > args.limit:
