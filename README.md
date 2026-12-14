@@ -148,6 +148,8 @@ plan.json ──▶ orq (state machine, SQLite)
   | Passed, and risky, escalated or without hidden tests | reviewer: agy, or Claude if the author is Google | Never the author's family |
   | After a failure | every failed check is an event in orq's SQLite state (model, stage, output) | Data for routing; writing to the AQP playbook is **not built yet** |
 
+- **What `review.when = "always"` costs.** Measured in F6's C1 arm, on seeded defects (`docs/benchmarks/2026-12-police`). Over 43 correct patches, agy rejected 16 of them (37%) and Claude 6, with 1 more sent to a person (16% stopped). **The probe does not filter these out:** it confirmed all 16 of agy's and 6 of Claude's 7, because a reviewer that has decided a patch is wrong writes a probe that fails on it. And the correct patches here are maintainer commits - clean, minimal, idiomatic - so this rate is a **floor**, not a ceiling: a 200-line diff from a model gives a reviewer more to be suspicious of. Turn `always` on where a wrong patch costs more than a stopped correct one, and read the rejections.
+
 - **Memory:** this machine has unified memory, so the CPU and GPU share 128 GB. Before a model is loaded,
   orq checks that `MemAvailable` covers what the model used last time (learned from Ollama), plus a reserve.
   If there is not enough, orq unloads only models that **it** loaded and that are idle. It never unloads
@@ -310,7 +312,7 @@ whole point of freezing those protocols before each run.
 | Memory manager, slots, supervisor, CLI, MCP | Built; unit tests (`tests/test_units.py`) |
 | End-to-end with real models | Done: F5, 38 SWE-bench Multilingual Rust tasks, 5 arms, on this machine (`docs/benchmarks/2026-12-e2e`). With hidden acceptance tests orq resolved 38/38; with the gate alone, 27/38 (+28.9 pp, p = 0.00098). The hidden tests are what made the difference |
 | What the ladder, the advisor and the review added | **Not shown.** F5's H1 was refuted: orq with hidden tests (38/38) and a plain loop of the same executor with the same tests (38/38) came out equal, p = 1.0, difference 0.0 pp, CI [-9.2, +9.2], and orq was 1.23x slower task by task (median of the per-task ratios) and spent 25 cloud calls against none. With 38 tasks only a large difference would show, but the ladder is now what has to prove itself |
-| Whether the reviewer catches a wrong patch | **Not measured.** F6 is pre-registered and frozen (`docs/benchmarks/2026-12-police`), not yet run. In F5 the reviewer never saw a wrong patch: all 11 were rated low risk and skipped, which is what `review.require_without_acceptance` now prevents |
+| Whether the reviewer catches a wrong patch | **Measured on seeded defects (F6, arm C1, `docs/benchmarks/2026-12-police`):** 148 reviews of 43 correct patches and 31 wrong ones. Both families stop almost every wrong patch - agy 31/31, Claude 28/31 - and both pay for it on the correct ones: agy rejected 16 of 43 (37%), Claude 6 of 43 with 1 more sent to a person (16% stopped). H2, "the cost is usable", was **not** confirmed for agy: unusable without a person reading the rejections. Arm C2, on real executor patches, **has not run**, and the protocol says C2 is the one that decides |
 | Executor choice | qwen4, then kat-coder, then gemma4. This is the user's choice. F1 and F2 showed no proven difference (`~/AI_PROJECTS/aqp-results/f1-2026-12-05/`, `f2-2026-12-05/`) |
 | Research lane (Perplexity) and plan generation | **Not built** (see `PLANO.md` §3.4 and F3/F4) |
 | Lessons into the AQP playbook | **Not built**; failures are recorded as events in orq's state |
