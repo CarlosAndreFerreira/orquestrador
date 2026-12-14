@@ -37,10 +37,18 @@ def current() -> dict[str, str]:
         raise SystemExit(f"{PROTOCOL}: no section '{FREEZE_SECTION.strip()}'")
     out = {PROTOCOL: sha(text.split(FREEZE_SECTION)[0].encode())}
     out |= {f: sha((BENCH / f).read_bytes()) for f in FILES}
-    r = subprocess.run(["git", "-C", str(LADDER_ORQ), "rev-parse", "HEAD^{tree}"], capture_output=True, text=True)
-    dirty = subprocess.run(["git", "-C", str(LADDER_ORQ), "status", "--porcelain", "--untracked-files=no"],
-                           capture_output=True, text=True).stdout.strip()
-    out["orq-tree"] = r.stdout.strip() + (" (dirty)" if dirty else "")
+    # A failing git used to leave an empty string here, and --check then reported a changed tree: run anywhere
+    # but on the machine that holds the LADDER_ORQ checkout and the answer was that the orq under test had been
+    # edited. The two call for different things, so each says its own thing (amendment 1, 2026-12-14).
+    tree = subprocess.run(["git", "-C", str(LADDER_ORQ), "rev-parse", "HEAD^{tree}"],
+                          capture_output=True, text=True)
+    status = subprocess.run(["git", "-C", str(LADDER_ORQ), "status", "--porcelain", "--untracked-files=no"],
+                            capture_output=True, text=True)
+    for r in (tree, status):
+        if r.returncode:
+            raise SystemExit(f"cannot read the orq under test at {LADDER_ORQ}: {r.stderr.strip()[:200]}\n"
+                             f"Set LADDER_ORQ to its checkout. This is not a frozen file that changed.")
+    out["orq-tree"] = tree.stdout.strip() + (" (dirty)" if status.stdout.strip() else "")
     return out
 
 

@@ -125,3 +125,21 @@ R2 e R3 podem valer os dois.
 
 `python3 code/freeze.py --check` tem de passar antes do piloto e antes da corrida principal. Emendas vão
 depois desta secção, datadas.
+
+## Emenda 1, 2026-12-14: o `freeze.py` passa a distinguir "não encontrei" de "mudou"
+
+Nenhuma corrida da F8 existe, e nada do que o protocolo decide muda com esta emenda.
+
+O `freeze.py` guardava o `stdout` do `git rev-parse` sem olhar ao código de saída. Com o checkout do
+`LADDER_ORQ` ausente — por exemplo ao correr o `--check` noutra máquina — o `git` falhava, a linha ficava
+vazia, e o `--check` dizia `CHANGED  orq-tree`: a mesma mensagem que uma alteração verdadeira ao orq em teste.
+As duas situações pedem coisas diferentes (uma pede apontar o `LADDER_ORQ` ao sítio certo, a outra pede parar o
+estudo), por isso passam a dizer coisas diferentes: agora é um erro com o caminho que falhou.
+
+Isto foi encontrado da pior maneira possível: o `--check` corrido fora da máquina do benchmark levou a concluir,
+por engano, que a árvore do orq tinha mudado e que a F8 estava bloqueada. Estava intacta.
+
+No `data/FROZEN` mudou **uma linha e só uma**: o hash do próprio `code/freeze.py`, calculado à mão. A linha
+`orq-tree` **não foi tocada**, porque voltar a correr o `freeze.py` aqui escreveria a árvore desta máquina e
+perderia o pin que é a razão de o ficheiro existir. As outras oito entradas foram verificadas uma a uma e
+continuam a bater certo.
