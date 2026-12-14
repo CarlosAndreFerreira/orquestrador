@@ -115,6 +115,38 @@ primeiro. Nenhum deles é congelado, por isso arrumá-los não mexe em nada que 
 esqueceres, o `run_police.py` acrescenta as revisões do C2 ao `verdicts.jsonl` do C1 e o `analyze.py` mistura os
 dois num único `summary.json`, sem se queixar. É o erro fácil de cometer e difícil de ver.
 
+### Passo 0: a máquina
+
+O C2 só vale se correr **na máquina da F5**, e não é um escrúpulo: é o que o código assume e o que a comparação
+exige.
+
+```
+ls ~/AI_PROJECTS/orq-runs/f5-e2e/base | wc -l        # tem de dar 43
+ls ~/AI_PROJECTS/orq-runs/f5-e2e/targets | wc -l     # tem de dar 43
+ollama list | grep -E 'qwen4|kat-coder|gemma4'       # os três da escada
+command -v bwrap && ls -d /usr/lib/openssl-3
+```
+
+Porquê cada um:
+
+- **`base/` e `targets/`.** O `clone_task` clona de `base/<tarefa>` pelo ramo `f5/base` e o `copy_target` copia a
+  pasta de build **quente** de `targets/<tarefa>` (`../2026-12-e2e/code/common.py`). São as 43 de cada que o
+  `prep.py` e o `controls.py` construíram para a F5. Noutra máquina é refazer a preparação toda.
+- **Os modelos.** A escada do A0 é qwen4 → kat-coder → gemma4. É para isso que serve a memória unificada.
+- **O bubblewrap e o OpenSSL 3.** O `configure_sandbox` precisa do primeiro; o `env_for` escreve
+  `/usr/include/openssl-3`, `/usr/lib/openssl-3` e `CFLAGS=-std=gnu17`, que é o remendo para este host ter
+  OpenSSL 4.1 e GCC 16. Noutra distribuição esses caminhos podem não existir e o cargo falha na compilação.
+
+E há a razão que não se vê nos comandos: **os limites do supervisor foram afinados nesta máquina** — 900 s por
+volta, 420 s sem a primeira edição, 240 s parado (`../2026-12-e2e/code/run_f5.py`). Numa máquina mais lenta,
+tarefas que a F5 resolveu passam a bater no relógio, e os patches errados do C2 passam a ser em parte feitos
+pelo hardware e não pelo qwen4. Aí o C2 deixa de medir a polícia contra a distribuição da F5, que é a única
+coisa para que serve.
+
+**Não dividas o corpo por duas máquinas.** Vale mais correr as 38 tarefas numa máquina imperfeita do que uma
+aqui e 37 noutro lado: meio corpo com outros tempos de volta não é comparável nem com a F5 nem consigo próprio.
+Se tiveres de mudar de máquina a meio, apaga o `data/corpus_c2.jsonl` e começa de novo.
+
 ### Passo 1: o corpo
 
 ```
