@@ -313,6 +313,38 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(any("did not finish in 1s" in x for x in d["reasons"]), d["reasons"])
         self.assertEqual([e["outcome"] for e in st.events("r1") if e["kind"] == "probe"], ["timed_out"])
 
+    def test_a_rejection_can_be_read_back_from_the_events(self):
+        """The outcome alone does not say what the reviewer claimed or what it ran to show it. F6 could not
+        examine why the probe confirmed almost every suspicion, because only "confirmed" was ever stored."""
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        cfg["review"]["when"] = "always"
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        def fake_local(run_id, task, wt, model, prompt, n):
+            (wt / "m.py").write_text("def f():\n    return 2\n")
+            return "exit:0", True
+        def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.ACCEPTANCE_SCHEMA:
+                return CloudResult(True, {"verdict": "VALID", "reasons": []}, "", 1.0)
+            return CloudResult(True, {"verdict": "SUSPECT", "reasons": ["off by one in f"],
+                                      "probe": "echo PROBE-OUTPUT; exit 1"}, "", 1.0)
+        eng.local_round = fake_local
+        orig = cloud.ask_json
+        cloud.ask_json = fake_ask
+        try:
+            st.add_run("r1", str(pf), str(repo))
+            eng.run("r1", plan_mod.load(pf, repo), repo)
+        finally:
+            cloud.ask_json = orig
+        probes = [json.loads(e["detail"]) for e in st.events("r1") if e["kind"] == "probe"]
+        self.assertTrue(probes, "the probe ran, so it is an event")
+        self.assertEqual(probes[0]["probe"], "echo PROBE-OUTPUT; exit 1")
+        self.assertIn("PROBE-OUTPUT", probes[0]["output"], "what the probe printed is the evidence")
+        reviews = [json.loads(e["detail"]) for e in st.events("r1") if e["kind"] == "review"]
+        self.assertEqual(reviews[0]["reasons"], ["off by one in f"])
+        self.assertEqual(reviews[0]["probe"], "echo PROBE-OUTPUT; exit 1")
+
     def test_a_probe_that_runs_out_of_time_on_the_retry_does_not_fail_the_round(self):
         """After a confirmed rejection orq runs the same probe again before spending a reviewer call. A re-run
         that runs out of time has shown nothing, so the round must not fail on it: the reviewer looks instead.

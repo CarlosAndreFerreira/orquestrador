@@ -403,3 +403,48 @@ no mesmo ficheiro, documenta e faz correspondência por componentes inteiros do 
 positivo em `oauth`, `author` ou `authority`. No corpo do C1 isto não muda número nenhum: o único caminho
 afetado é `examples/oauth/Cargo.toml`, que já daria risco alto pelo `Cargo.toml`. Fica registado como
 divergência entre duas funções do mesmo ficheiro, não como defeito medido.
+
+## Emenda 5, 2026-12-15: o que o orq escreve sobre cada revisão, antes do C2
+
+O C1 mediu que a probe confirma quase tudo o que o reviewer suspeita, incluindo 22 das 23 suspeitas sobre
+patches corretos (16 de 16 do agy, 6 de 7 do Claude). O relatório explica isso com uma hipótese: um reviewer
+que já decidiu que o patch está errado escreve uma probe que falha nesse patch. **Essa hipótese não é
+testável com os dados do C1**, e a razão é simples: o evento `probe` só guardava `confirmed`,
+`not_confirmed` ou `timed_out`, e o evento `review` só guardava o veredicto. O comando que o reviewer
+inventou, o que ele imprimiu e as razões que deu não estão escritos em lado nenhum.
+
+Há pelo menos duas leituras que os mesmos números aceitam, e nenhuma é distinguível hoje: a probe testa
+comportamento que de facto difere mas é irrelevante para o requisito; ou a probe testa a coisa certa e
+alguns dos 43 patches "corretos" têm defeitos reais que os testes do SWE-bench não apanham. A segunda não é
+especulação: no pack, `swe/verify9/` encontrou defeito real em 6 de 9 rejeições cujo rótulo dizia que o
+patch estava correto.
+
+### O que muda no orq
+
+O `orq/engine.py` passa a escrever no `detail` do evento (coluna JSON livre, sem migração de esquema):
+
+| Evento | Campos novos |
+|---|---|
+| `probe` | `probe` (o comando, até 2000 caracteres), `output` (os últimos 4000 da saída), `timeout_s` |
+| `review` e `acceptance_review` | `reasons` (até 12, 600 caracteres cada), `probe` (o comando proposto) |
+
+O prompt **não** é guardado. O prompt é o diff, e o diff já está no commit; guardar 20 000 caracteres por
+revisão encheria a base de dados com o que já existe. Fica só o que o reviewer produziu, que é a parte que
+não existe em mais lado nenhum.
+
+### Porque é que isto pode ser feito entre o C1 e o C2
+
+A secção 11 fixa "o orq `b738070` ou mais recente", um mínimo em prosa, e não um hash de árvore: o protocolo
+já conta com o orq a andar para a frente. A alteração só acrescenta argumentos à `state.event`, que escreve
+uma linha na tabela `events`. Não toca na `policy`, no `verify.probe`, no prompt nem no esquema da resposta.
+**Nenhum veredicto do C2 pode diferir por causa dela**, e o teste
+`test_a_rejection_can_be_read_back_from_the_events` fixa esse comportamento.
+
+Fica registado que o C1 correu com o orq `19eb6d2`, sem estes campos, e que o C2 vai correr com eles. A
+diferença entre os dois braços nos dados é, portanto, que o C2 tem colunas que o C1 não tem — não que os
+dois braços foram julgados por regras diferentes.
+
+### O que isto não resolve
+
+Guardar o comando não diz se ele é justo. Continua a ser preciso alguém ler as probes das rejeições sobre
+patches corretos e decidir caso a caso. A emenda torna essa leitura possível; não a faz.
