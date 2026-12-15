@@ -517,8 +517,14 @@ class Engine:
                 continue
             model = self.cfg["review"].get("models", {}).get(who, "")
             r = cloud.ask_json(who, prompt, schema, model, cwd, read_only_tools=True, sandboxed=self.sandboxed)
+            d = r.data or {}
+            # The verdict alone cannot be read back: a rejection is only auditable next to the reasons given
+            # for it and the probe written to demonstrate it. The prompt is not stored - it is the diff, which
+            # the commit already holds - so this keeps only what the reviewer produced.
             self.state.event(kind, run_id, task_id, who, model, r.tokens_in, r.tokens_out, r.seconds,
-                             (r.data or {}).get("verdict", "error"), error=r.error[:300], cache_read=r.cache_read)
+                             d.get("verdict", "error"), error=r.error[:300], cache_read=r.cache_read,
+                             reasons=[str(x)[:600] for x in (d.get("reasons") or [])][:12],
+                             probe=str(d.get("probe") or "")[:2000])
             if r.ok and r.data:
                 return who, r.data, notes
             notes.append(f"reviewer {who} gave no verdict: {r.error[:200]}")
@@ -614,9 +620,15 @@ class Engine:
         if probe:   # stage 2: confirm the defect by running the probe (sandboxed, no network, on a copy)
             seconds = self.cfg["review"].get("probe_timeout", 120)
             res = verify.probe(wt, probe, timeout=seconds, sandboxed=self.sandboxed)
+            # The command and its output are written down, not just the outcome: F6 measured that the probe
+            # confirmed 22 of the 23 suspicions the reviewers raised about correct patches, and with only
+            # "confirmed" in the data there is no way to tell whether those probes tested the defect that was
+            # claimed or merely failed for some other reason. The diff is already in the commit, so what is
+            # kept here is the part that exists nowhere else: what the reviewer invented, and what it printed.
             self.state.event("probe", run_id, task.id, who,
                              outcome="timed_out" if res.timed_out else
-                             ("confirmed" if not res.ok else "not_confirmed"))
+                             ("confirmed" if not res.ok else "not_confirmed"),
+                             probe=probe[:2000], output=res.output[-4000:], timeout_s=seconds)
             if res.timed_out:
                 # A probe that did not finish demonstrates nothing, and on a large compiled project the usual
                 # reason is that building the test binary takes longer than the limit. Rejecting on it would
