@@ -34,7 +34,7 @@ def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool,
     for c in commands:
         cmd = ["bash", "-c", c]
         if sandboxed:
-            cmd = sandbox.wrap(cmd, rw=(cwd,), ro=ro, no_network=not network)
+            cmd = sandbox.wrap(cmd, rw=(cwd,), ro=ro, no_network=not network, clean_env=True)
         r = proc.run(cmd, cwd=cwd, timeout=timeout)
         outs.append(f"$ {c}\n{r.output.strip()}\n[{r.status}]")
         if not r.ok:

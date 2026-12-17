@@ -94,6 +94,9 @@ first_edit_s = 420             # no file change at all within N s -> stop the ro
 
 [sandbox]
 enabled = true                 # bubblewrap for agents, checks and probes. Keep it on.
+# Checks and probes start from an empty environment (PATH, the locale and a few others aside). Name here the
+# variables of your shell that your checks need, e.g. ["JAVA_HOME"]. Never a credential: probes are model-written.
+# pass_env = []
 
 [skills]                       # AQP skills named in prompts at each stage
 execute = "tdd-loop"

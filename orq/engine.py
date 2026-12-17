@@ -981,6 +981,8 @@ class Engine:
 
     def run(self, run_id: str, plan: Plan, repo: Path) -> dict:
         base = self.git(repo, "rev-parse", plan.base)
+        from orq import sandbox
+        sandbox.hide(t.acceptance_dir for t in plan.tasks)
         self.state.update_run(run_id, status="running")
         for t in plan.tasks:
             self.state.set_task(run_id, t.id, "pending")

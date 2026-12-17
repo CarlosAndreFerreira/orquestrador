@@ -268,8 +268,12 @@ detached process, so it continues when the Claude session ends.
 - **Sandbox (bubblewrap)** for agents, checks and probes:
   - the system is read-only, and HOME and /tmp are empty;
   - only the worktree and the tool's own configuration are visible;
-  - checks and probes run **without network**.
-  - The agent cannot read other projects, `~/.ssh` or the hidden tests (tested: `f0/test_sandbox.py`).
+  - checks and probes run **without network** and with an **empty environment**: only `PATH`, the locale, a few
+    harmless names, `sandbox.env` and the names in `sandbox.pass_env`. A key exported in the shell that started
+    orq does not reach a gate command or a reviewer's probe;
+  - every sandbox has its own PID and IPC namespaces: `/proc` shows only its own processes.
+  - The agent cannot read other projects, `~/.ssh` or the hidden tests (tested: `f0/test_sandbox.py`). The
+    hidden test directories of the running plan are masked wherever they are, not only under HOME and /tmp.
 - **The hidden tests leave the machine** when `review.acceptance` is `warn` or `block`: checking them means
   sending them, with the task and its criteria, to the reviewer's provider (Anthropic or Google). The sandbox
   keeps them from the executor, not from the reviewer. Set it to `never` to keep them on this machine.
@@ -289,6 +293,9 @@ detached process, so it continues when the Claude session ends.
 - **No dependencies** outside the Python standard library, so there is no supply-chain surface.
 - **Limit:** the sandbox protects files. It is not a network firewall, because the agents need Ollama and
   the cloud APIs.
+- **Limit:** agents keep the environment orq was started with, because their CLIs read provider settings from
+  it. A key exported there (for example `OPENROUTER_API_KEY`) is visible to the commands an agent runs, and the
+  agent has the network. Prefer the key file, which the sandbox hides.
 - **Limit:** with `sandbox.enabled = false`, a private OpenCode server does not die when its worker dies
   (bwrap's `--die-with-parent` is what ties them). If a worker crashes there, run `orq abort <run>`: it also marks the run's unfinished tasks as `aborted`.
 - **Toolchains:** add what the checks need under `[sandbox]`, for example for Rust:
