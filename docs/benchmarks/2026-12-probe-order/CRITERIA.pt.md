@@ -178,7 +178,10 @@ code/run_probe_order.py   # os três braços e as três árvores, escreve data/c
 code/analyze.py           # data/summary.json
 code/check_analyze.py     # as três peças acima contra casos cuja resposta se sabe de cor
 code/freeze.py            # o da F6, com os ficheiros deste estudo
+code/read_pilot.py        # lê data/pilot.jsonl: o que correu e o que não correu, nunca uma taxa
 ```
+
+O guião do piloto está em [`RUNBOOK.pt.md`](RUNBOOK.pt.md). Antes do congelamento o corredor só aceita `--pilot`.
 
 - **O braço A** entra por `Engine.review_branch`, como na F6.
 - **Os pedidos de B e C não são reescritos.** O corredor chama `Engine.review` com o revisor desligado, fica com o
