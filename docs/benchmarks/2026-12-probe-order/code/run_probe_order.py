@@ -132,6 +132,10 @@ def main() -> None:
             print(f"  {a}  {r['label']:10} {r['kind']:10} {r['id']:28} diff {len(r['patch']):6} chars")
         return
 
+    if not args.pilot and not (DATA / "FROZEN").exists():
+        # The easy mistake: forgetting --pilot spends patches of the corpus before the protocol is fixed.
+        raise SystemExit("nothing is frozen yet (data/FROZEN): only --pilot may run before the freeze")
+
     # Only now the machine-bound imports: --dry-run works anywhere.
     import common  # noqa: E402  (F5: worktrees, toolchains, sandbox settings)
     from orq import config as orq_config
