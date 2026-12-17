@@ -2,6 +2,7 @@
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -383,9 +384,9 @@ class VerifyTest(unittest.TestCase):
     def test_only_acceptance_with_network_flag_gets_the_network(self):
         seen = []
         real = sandbox.wrap
-        def spy(cmd, rw=(), ro=(), no_network=False):
+        def spy(cmd, rw=(), ro=(), no_network=False, **kw):
             seen.append(no_network)
-            return real(cmd, rw=rw, ro=ro, no_network=no_network)
+            return real(cmd, rw=rw, ro=ro, no_network=no_network, **kw)
         from unittest import mock
         (self.repo / "m.py").write_text("def f():\n    return 2\n")
         with mock.patch.object(sandbox, "wrap", spy):
@@ -424,6 +425,58 @@ class VerifyTest(unittest.TestCase):
             self.skipTest("bwrap not installed")
         r = verify.gate(self.repo, [f"ls {Path.home()}/AI_PROJECTS"], sandboxed=True)
         self.assertFalse(r.ok)
+
+    def test_checks_get_an_empty_environment(self):
+        if not sandbox.available():
+            self.skipTest("bwrap not installed")
+        os.environ["ORQ_TEST_SECRET_KEY"] = "s3cret"
+        os.environ["ORQ_TEST_PASSED"] = "visible"
+        try:
+            sandbox.configure({"pass_env": ["ORQ_TEST_PASSED"], "env": {"ORQ_TEST_SET": "set"}})
+            r = verify.gate(self.repo, ["env"], sandboxed=True)
+            self.assertTrue(r.ok, r.output)
+            self.assertNotIn("ORQ_TEST_SECRET_KEY", r.output)
+            self.assertNotIn("s3cret", r.output)
+            for line in ("ORQ_TEST_PASSED=visible", "ORQ_TEST_SET=set", f"HOME={Path.home()}", "PATH="):
+                self.assertIn(line, r.output)
+            # A probe is a command the reviewer wrote: same rule.
+            self.assertNotIn("s3cret", verify.probe(self.repo, "env", sandboxed=True).output)
+            # Agents are not checks: their CLIs need the caller's environment.
+            self.assertNotIn("--clearenv", sandbox.wrap(["true"]))
+        finally:
+            del os.environ["ORQ_TEST_SECRET_KEY"], os.environ["ORQ_TEST_PASSED"]
+            sandbox.configure({})
+
+    def test_sandbox_sees_only_its_own_processes(self):
+        if not sandbox.available():
+            self.skipTest("bwrap not installed")
+        # The host has far more processes than this; inside there is bwrap, bash and the pipeline.
+        r = verify.gate(self.repo, ["test $(ls -d /proc/[0-9]* | wc -l) -lt 8"], sandboxed=True)
+        self.assertTrue(r.ok, r.output)
+
+    def test_hidden_tests_outside_home_and_tmp_are_masked(self):
+        if not sandbox.available():
+            self.skipTest("bwrap not installed")
+        # /var/tmp is neither HOME nor /tmp: without the mask the read-only bind of / shows it.
+        acc = Path(tempfile.mkdtemp(prefix="orq-acc-", dir="/var/tmp"))
+        try:
+            (acc / "tests").mkdir()
+            (acc / "tests" / "test_hidden.py").write_text("SECRET = 1\n")
+            self.assertTrue(verify.gate(self.repo, [f"cat {acc}/tests/test_hidden.py"], sandboxed=True).ok)
+            sandbox.hide([acc, None])
+            r = verify.gate(self.repo, [f"cat {acc}/tests/test_hidden.py"], sandboxed=True)
+            self.assertFalse(r.ok, r.output)
+            self.assertNotIn("--clearenv", sandbox.wrap(["true"]))
+            self.assertIn(str(acc.resolve()), sandbox.wrap(["true"]))      # agents too, not only checks
+            # The acceptance check itself still works: it runs on a copy, bound on purpose.
+            (acc / "tests" / "test_hidden.py").write_text(
+                "import unittest\nclass H(unittest.TestCase):\n    def test(self): self.assertTrue(True)\n")
+            a = verify.acceptance(self.repo, acc, "python3 -m unittest discover -s tests -p 'test_hidden*.py'",
+                                  sandboxed=True)
+            self.assertTrue(a.ok, a.output)
+        finally:
+            sandbox.hide([])
+            shutil.rmtree(acc, ignore_errors=True)
 
     def test_diff_stats(self):
         (self.repo / "m.py").write_text("def f():\n    return 2\n")

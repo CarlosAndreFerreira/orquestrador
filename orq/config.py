@@ -111,7 +111,9 @@ DEFAULTS: dict = {
     # the executor spent three 900 s rounds reading such a file without an edit. A warning, not a rule.
     "plan": {"max_file_lines": 2000},
     # ro/rw: extra paths visible in the sandbox (toolchains, a shared build cache). env: extra variables.
-    "sandbox": {"enabled": True, "ro": [], "rw": [], "env": {}},
+    # pass_env: names of variables of orq's own environment that checks and probes may see. They start from an
+    # empty environment (PATH, the locale and a few others aside), so nothing exported for an agent reaches them.
+    "sandbox": {"enabled": True, "ro": [], "rw": [], "env": {}, "pass_env": []},
     # Which AQP skill the prompt asks for at each stage (skills are installed in the repo or user profile).
     "skills": {"execute": "tdd-loop"},
     "paths": {"state": "~/.local/state/orq"},
@@ -171,6 +173,9 @@ def validate(cfg: dict) -> None:
         raise ValueError("memory.max_parallel must be 1 or more")
     if cfg["parallel"]["tasks"] < 1:
         raise ValueError("parallel.tasks must be 1 or more")
+    pass_env = cfg["sandbox"].get("pass_env", [])
+    if not isinstance(pass_env, list) or not all(isinstance(n, str) and n for n in pass_env):
+        raise ValueError("sandbox.pass_env must be a list of variable names")
     if cfg["parallel"]["tasks"] > 1 and not cfg["sandbox"]["enabled"]:
         raise ValueError("parallel.tasks > 1 needs the sandbox: build lanes are set through it")
 
