@@ -168,3 +168,18 @@ do `code/freeze.py`, dos ficheiros do F5 que o runner usa (`common.py`, `run_f5.
 `controls.jsonl`), do `corpus.jsonl` do F6 e da árvore git do orq em teste (este checkout).
 `python3 code/freeze.py --check` tem de passar antes do piloto e antes da corrida principal. Emendas vão
 abaixo desta secção, com data, e não mudam nada acima dela.
+
+## Emenda 1, 2026-12-19: o comando pode começar por `RUSTFLAGS=…`, antes da corrida principal
+
+No piloto, o Opus escreveu para o tokio-6551 `RUSTFLAGS="--cfg tokio_unstable" cargo test -p tokio --features
+full --test …`. As métricas de que a issue fala só existem com `--cfg tokio_unstable`, por isso o teste não se
+escreve sem isso. A secção 3 só permitia `cargo test …` e o runner deu `bad_format`: o defeito era do protocolo,
+não do modelo, e com 16 tarefas do tokio na corrida principal ia repetir-se.
+
+O que muda: o comando pode começar por uma ou mais atribuições `RUSTFLAGS=…`; o resto da regra fica igual.
+O prompt do autor passa a dizer que pode pôr `RUSTFLAGS="..."` antes do `cargo` se os testes precisarem de
+flags do compilador. Nada mais mudou. O piloto não entra na análise; o tokio-6551 do piloto volta a ser escrito
+com a regra nova, só para verificar o caminho.
+
+Também no piloto, antes desta emenda: o primeiro lançamento correu sem `~/.cargo/bin` no PATH e foi apagado
+(ver `data/RUN_NOTES.md`). A corrida principal arranca com uma verificação `command -v cargo` antes.

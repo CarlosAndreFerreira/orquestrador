@@ -79,7 +79,8 @@ The form of the answer (Rust):
   the `tests/` directory of one crate (the directory next to that crate's Cargo.toml), it does not exist yet, and
   its file name starts with `orq_hidden` and ends with `.rs`.
 - `command` runs them and nothing else: `cargo test --test <file name without .rs>`, with `-p <package>` in a
-  workspace, and `--features <list>` or `--all-features` only if the tests need them.
+  workspace, and `--features <list>` or `--all-features` only if the tests need them. If the tests need
+  compiler flags (for example `--cfg tokio_unstable`), put `RUSTFLAGS="..."` before `cargo`.
 - Integration tests see only the public API of the crate, or its binary (`env!("CARGO_BIN_EXE_<name>")` with
   std::process::Command). If the task cannot be tested that way, set `possible` to false, say why in `reason`,
   and leave `files` empty and `command` empty.
@@ -211,6 +212,9 @@ def check_format(ans: dict, t: dict) -> str:
         tok = shlex.split(command)
     except ValueError as e:
         return f"command does not parse: {e}"
+    # Amendment 1: a RUSTFLAGS prefix is allowed (tokio's unstable APIs need --cfg tokio_unstable).
+    while tok and tok[0].startswith("RUSTFLAGS="):
+        tok = tok[1:]
     if tok[:2] != ["cargo", "test"]:
         return "command is not cargo test"
     tests, i = [], 2
