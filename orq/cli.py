@@ -40,6 +40,9 @@ def start_run(cfg: dict, plan_path: str, repo: str, detach: bool, config_path: s
     if subprocess.run(["git", "-C", str(repo_p), "rev-parse", "--git-dir"], capture_output=True).returncode:
         raise SystemExit(f"{repo_p} is not a git repository")
     plan = plan_mod.load(plan_path, repo_p)             # validate before anything starts
+    missing = check_programs(cfg, plan.tasks, repo_p)
+    if missing:
+        raise SystemExit(f"orq: {missing}")
     st, run_id = _state(cfg), new_run_id()
     warn = shared_build_dir_warning(cfg, st, str(repo_p))
     if warn:
@@ -59,6 +62,20 @@ def start_run(cfg: dict, plan_path: str, repo: str, detach: bool, config_path: s
                          start_new_session=True, cwd=str(repo_p), env=env)
     st.update_run(run_id, pid=p.pid, pgid=os.getpgid(p.pid), status="starting")
     return run_id
+
+
+def check_programs(cfg: dict, tasks, repo: Path) -> str:
+    """"" when the first program of every gate and acceptance command of these tasks resolves inside the sandbox
+    (with the sandbox's PATH), else a message naming what is missing and that PATH. Without this, a missing
+    runner made every probe "fail as predicted" and every hidden test "fail on the base" (2026-12-19: cargo
+    was not on the PATH of runs started as systemd units)."""
+    from orq import sandbox, verify
+    sandbox.configure(cfg["sandbox"])       # sandbox.ro / sandbox.env decide what the sandbox can see
+    try:
+        missing, path = verify.preflight(verify.plan_commands(tasks), repo, bool(cfg["sandbox"]["enabled"]))
+    except RuntimeError as e:
+        return str(e)
+    return verify.preflight_message(missing, path) if missing else ""
 
 
 def shared_build_dir_warning(cfg: dict, st: State, repo: str) -> str:
@@ -197,6 +214,10 @@ def review_cmd(cfg: dict, repo: str, head: str, author: str, base: str | None, p
         raise SystemExit("--base is required without a plan")
     if not task.gate:
         checks = False
+    if checks:
+        missing = check_programs(cfg, [task], repo_p)
+        if missing:
+            raise SystemExit(f"orq: {missing}")
     return Engine(cfg, _state(cfg)).review_branch(repo_p, base, head, task, author, run_checks=checks)
 
 
@@ -240,7 +261,13 @@ def decide(cfg: dict, run_id: str, task_id: str, verdict: str, note: str = "", v
             "next": "orq never merges: the branch is yours to merge, or to delete"}
 
 
-def doctor(cfg: dict) -> dict:
+# Keys of `orq doctor` that inform and decide nothing: they do not make it fail.
+DOCTOR_INFO = ("sandbox_path",)
+
+
+def doctor(cfg: dict, plan_path: str | None = None, repo: str = ".") -> dict:
+    """With a plan: also whether every gate and acceptance command's program resolves inside the sandbox."""
+    from orq import sandbox, verify
     from orq.resources import GIB, Ollama, mem_available
     checks = {"python>=3.11": sys.version_info >= (3, 11)}
     harness = cfg["executor"].get("harness", "pi")
@@ -255,7 +282,22 @@ def doctor(cfg: dict) -> dict:
     except Exception as e:
         checks["ollama"] = f"unreachable: {e}"
     checks["mem_available_gib"] = round(mem_available() / GIB, 1)
+    sandbox.configure(cfg["sandbox"])
+    repo_p = Path(repo).resolve()
+    commands = verify.plan_commands(plan_mod.load(plan_path, repo_p).tasks) if plan_path else []
+    try:
+        missing, checks["sandbox_path"] = verify.preflight(commands, repo_p, bool(cfg["sandbox"]["enabled"]))
+        if plan_path:
+            checks["plan_programs"] = verify.preflight_message(missing, checks["sandbox_path"]) if missing else True
+    except RuntimeError as e:
+        checks["sandbox_path"] = f"unknown: {e}"
+        if plan_path:
+            checks["plan_programs"] = f"not checked: {e}"
     return checks
+
+
+def doctor_ok(res: dict) -> bool:
+    return all(v is True or isinstance(v, float) for k, v in res.items() if k not in DOCTOR_INFO)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -285,7 +327,10 @@ def main(argv: list[str] | None = None) -> int:
     rv.add_argument("--goal", help="requirement text, when there is no plan")
     rv.add_argument("--no-checks", action="store_true", help="skip the gate and hidden tests")
     sub.add_parser("stats", help="counts per model and per outcome from all logged runs")
-    sub.add_parser("doctor", help="check the environment")
+    dr = sub.add_parser("doctor", help="check the environment")
+    dr.add_argument("--plan", help="also check that the plan's gate and acceptance programs are found in the "
+                                   "sandbox")
+    dr.add_argument("--repo", default=".")
     sub.add_parser("mcp", help="serve the MCP tools on stdio (for Claude Code / Antigravity)")
     w = sub.add_parser("_worker", help=argparse.SUPPRESS); w.add_argument("run_id")
     args = ap.parse_args(argv)
@@ -316,9 +361,9 @@ def main(argv: list[str] | None = None) -> int:
         out["cloud_tokens"] = stats.cloud_tokens(st.all_events(stats.CLOUD_KINDS), st.all_tasks())
         print(json.dumps(out, indent=1))
     elif args.cmd == "doctor":
-        res = doctor(cfg)
-        print(json.dumps(res, indent=1))
-        return 0 if all(v is True or isinstance(v, float) for v in res.values()) else 1
+        res = doctor(cfg, args.plan, args.repo)
+        print(json.dumps(res, indent=1, ensure_ascii=False))
+        return 0 if doctor_ok(res) else 1
     elif args.cmd == "mcp":
         from orq.mcp import serve
         serve(cfg, args.config)

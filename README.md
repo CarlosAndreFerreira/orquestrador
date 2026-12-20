@@ -69,6 +69,7 @@ plan.json ──▶ orq (state machine, SQLite)
     unproven, so it informs a person instead of deciding.
   - `block`: an INVALID task ends as `needs_human` before it spends a round.
   - `never`: nobody is asked, and nothing of the hidden tests leaves the machine.
+- **A command that could not run is not evidence.** A probe or a hidden test that exits 126/127 or prints the shell's "command not found" for its own program never rejects a patch or passes the base control: the task goes to `needs_human` (probe event `could_not_run`, stage `acceptance_could_not_run`), and `orq run` (and `orq doctor --plan`) first checks that every gate and acceptance program is found inside the sandbox, with the sandbox's PATH, and stops naming the program and that PATH if not.
 - **What the executor hears when hidden tests fail:** only the names of the failing tests, never the
   assertions or expected values.
   - It reads unittest, pytest and `cargo test` output.

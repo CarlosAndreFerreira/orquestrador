@@ -47,8 +47,11 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}}, "required": ["run_id"]}},
     {"name": "orq_report", "description": "The Markdown report of a run.",
      "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}}, "required": ["run_id"]}},
-    {"name": "orq_doctor", "description": "Check tools, models, sandbox and free memory.",
-     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "orq_doctor", "description": "Check tools, models, sandbox and free memory. With a plan, also that"
+                                          " its gate and acceptance programs are found inside the sandbox.",
+     "inputSchema": {"type": "object", "properties": {
+         "plan": {"type": "string", "description": "absolute path of a plan file (optional)"},
+         "repo": {"type": "string", "description": "absolute path of the repository (with plan)"}}}},
 ]
 
 
@@ -70,7 +73,10 @@ def call(cfg: dict, config_path: str | None, name: str, args: dict) -> str:
         r = cli._state(cfg).run(args["run_id"])
         return (r or {}).get("report") or "no report yet"
     if name == "orq_doctor":
-        return json.dumps(cli.doctor(cfg))
+        for key in ("plan", "repo"):
+            if args.get(key) and not Path(args[key]).is_absolute():
+                raise ValueError(f"{key} must be an absolute path")
+        return json.dumps(cli.doctor(cfg, args.get("plan"), args.get("repo") or "."))
     raise ValueError(f"unknown tool {name}")
 
 

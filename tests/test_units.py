@@ -1083,3 +1083,110 @@ class CrashReasonTest(unittest.TestCase):
             self.assertEqual(st.run("old1")["error"], "late news")
         finally:
             st.db.close()
+
+
+MISSING = "orq-no-such-prog-xyz"     # a program no machine has: stands for cargo missing from a thin PATH
+
+
+class CouldNotRunTest(unittest.TestCase):
+    """2026-12-19: cargo was not on the PATH of runs started as systemd units. Most of F6's probes printed
+    "cargo: comando não encontrado" and counted as confirmed rejections (erratum: PR #23), and hidden tests
+    that could not start passed the "must fail on the base" control. A command that did not run is not evidence."""
+
+    def setUp(self):
+        self.repo = git_repo({"m.py": "def f():\n    return 1\n"})
+        self.sb = sandbox.available()
+
+    def test_programs_of_a_command_line(self):
+        self.assertEqual(verify.programs("FOO=1 cargo test -p x && ./run.sh"), ["cargo"])
+        self.assertEqual(verify.programs("cd x && cargo test 2>&1 | grep -q ok"), ["cd", "cargo", "grep"])
+        self.assertEqual(verify.programs("python3 -m pytest -q; ruff check ."), ["python3", "ruff"])
+        self.assertEqual(verify.programs("if cargo test; then echo ok; fi"), ["cargo", "echo"])
+        self.assertEqual(verify.programs("$HOME/bin/x; /usr/bin/env true"), [], "paths are not PATH lookups")
+        self.assertEqual(verify.programs("cargo test 'unbalanced"), ["cargo"])
+        # What runs after a virtualenv's activate or a PATH change is looked up on a PATH that exists only then
+        self.assertEqual(verify.programs(". .venv/bin/activate && pytest -q", until_path_changes=True), [])
+        self.assertEqual(verify.programs("git status && PATH=/opt/x:$PATH cargo t", until_path_changes=True),
+                         ["git"])
+        self.assertEqual(verify.programs("source env.sh; cargo test"), ["source", "cargo"])
+        self.assertEqual(verify.programs("timeout -k 5 600 cargo test; env X=1 nice -n 5 cargo b"),
+                         ["timeout", "cargo", "env", "nice"])
+
+    def test_classifier_reads_exit_code_and_the_shells_own_line(self):
+        cases = [  # (command, status, output) -> could not run, program
+            ("cargo test", "exit:127", "bash: line 1: cargo: command not found", (True, "cargo")),
+            ("cargo test", "exit:127", "bash: linha 1: cargo: comando não encontrado", (True, "cargo")),
+            ("cargo test", "exit:127", "sh: 1: cargo: not found", (True, "cargo")),
+            # F6 erratum, nushell-13605: with cargo present, a probe that calls the built `nu` directly
+            ("nu -c 'echo 1 | into int'", "exit:127", "bash: line 1: nu: command not found", (True, "nu")),
+            ("./x.sh", "exit:126", "bash: line 1: ./x.sh: Permission denied", (True, "")),
+            # a pipe or `|| exit 1` hides the 127; the shell's line for the command's own program still counts
+            ("cargo test || exit 1", "exit:1", "bash: linha 1: cargo: comando não encontrado", (True, "cargo")),
+            # real failures stay failures
+            ("cargo test", "exit:101", "test result: FAILED. 0 passed; 1 failed", (False, "")),
+            ("cargo test", "exit:1", "bash: line 1: foo: command not found", (False, "")),
+            ("cargo test", "exit:1", "    cargo: command not found  (printed by a test)", (False, "")),
+        ]
+        for cmd, status, out, want in cases:
+            self.assertEqual(verify.could_not_run(cmd, status, out), want, (cmd, status, out))
+
+    def test_probe_with_a_missing_program_is_not_a_failure(self):
+        r = verify.probe(self.repo, f"{MISSING} test --all", timeout=30, sandboxed=self.sb)
+        self.assertFalse(r.ok)
+        self.assertTrue(r.could_not_run, r.output)
+        self.assertEqual(r.missing, MISSING)
+        masked = verify.probe(self.repo, f"{MISSING} test || exit 1", timeout=30, sandboxed=self.sb)
+        self.assertTrue(masked.could_not_run, f"the 127 was hidden by `|| exit 1`: {masked.output}")
+        failed = verify.probe(self.repo, "python3 -c 'raise SystemExit(1)'", timeout=30, sandboxed=self.sb)
+        self.assertFalse(failed.ok)
+        self.assertFalse(failed.could_not_run, "a program that ran and failed is a failure")
+
+    def test_acceptance_that_cannot_run_does_not_pass_the_base_control(self):
+        acc = Path(tempfile.mkdtemp()) / "acc"
+        acc.mkdir()
+        c = verify.acceptance_fails_on_base(self.repo, "HEAD", acc, f"{MISSING} --hidden", sandboxed=self.sb)
+        self.assertFalse(c.ok, "tests that never started did not fail on the base")
+        self.assertTrue(c.could_not_run)
+        self.assertEqual(c.missing, MISSING)
+
+    def test_preflight_names_the_missing_program_and_the_path(self):
+        missing, path = verify.preflight([f"{MISSING} test", "python3 -m unittest && git status"], self.repo,
+                                         self.sb)
+        self.assertEqual(missing, [MISSING])
+        self.assertTrue(path, "the PATH used inside the sandbox is reported")
+        msg = verify.preflight_message(missing, path)
+        self.assertIn(MISSING, msg)
+        self.assertIn(path, msg)
+
+    def test_run_start_stops_on_a_missing_program(self):
+        from orq import cli
+        tmp = Path(tempfile.mkdtemp())
+        pf = tmp / "plan.json"
+        pf.write_text(json.dumps({"tasks": [{"id": "t1", "goal": "g", "gate": [f"{MISSING} test"]}]}))
+        cfg = copy.deepcopy(CFG)
+        cfg["paths"]["state"] = str(tmp / "state")
+        cfg["sandbox"]["enabled"] = self.sb
+        with self.assertRaises(SystemExit) as e:
+            cli.start_run(cfg, str(pf), str(self.repo), False, None)
+        self.assertIn(MISSING, str(e.exception))
+        self.assertIn("PATH there:", str(e.exception))
+        self.assertFalse((tmp / "state" / "orq.db").exists(), "nothing was started")
+        import orq.resources as res_mod
+        orig_ollama = res_mod.Ollama
+        class NoModels:                      # doctor must not reach a real Ollama from a test
+            def _req(self, _p):
+                return {"models": []}
+        res_mod.Ollama = NoModels
+        try:
+            d = cli.doctor(cfg, str(pf), str(self.repo))
+        finally:
+            res_mod.Ollama = orig_ollama
+        self.assertIn(MISSING, d["plan_programs"])
+        self.assertFalse(cli.doctor_ok(d))
+        self.assertTrue(cli.doctor_ok({"git": True, "sandbox_path": "/usr/bin", "mem_available_gib": 1.0}),
+                        "the sandbox's PATH is reported, not judged")
+
+    def test_a_person_cannot_approve_tests_that_never_ran(self):
+        ok, why = policy.can_approve("needs_human", "acceptance_could_not_run", None)
+        self.assertFalse(ok)
+        self.assertIn("could not run", why)
