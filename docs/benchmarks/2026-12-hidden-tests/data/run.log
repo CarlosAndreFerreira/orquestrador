@@ -1,0 +1,167 @@
+[23:22:32] orq d518288f514d at ~/AI_PROJECTS/orquestrador-f9; 38 tasks; out ~/AI_PROJECTS/orquestrador-f9/docs/benchmarks/2026-12-hidden-tests/data
+[23:24:32] harness astral-sh__ruff-15309: base=other_error ref=pass -> ok
+[23:26:37] harness astral-sh__ruff-15330: base=other_error ref=pass -> ok
+[23:28:43] harness astral-sh__ruff-15394: base=other_error ref=pass -> ok
+[23:30:46] harness astral-sh__ruff-15443: base=other_error ref=pass -> ok
+[23:32:49] harness astral-sh__ruff-15543: base=other_error ref=pass -> ok
+[23:34:54] harness astral-sh__ruff-15626: base=other_error ref=pass -> ok
+[23:35:06] harness burntsushi__ripgrep-2209: base=other_error ref=pass -> ok
+[23:35:18] harness burntsushi__ripgrep-2576: base=other_error ref=pass -> ok
+[23:35:56] harness tokio-rs__axum-1119: base=other_error ref=pass -> ok
+[23:36:51] harness tokio-rs__axum-1934: base=other_error ref=pass -> ok
+[23:37:40] harness tokio-rs__axum-2096: base=other_error ref=pass -> ok
+[23:38:09] harness tokio-rs__axum-682: base=other_error ref=pass -> ok
+[23:38:39] harness tokio-rs__axum-691: base=other_error ref=pass -> ok
+[23:39:09] harness tokio-rs__axum-734: base=other_error ref=pass -> ok
+[23:39:23] harness tokio-rs__tokio-4384: base=other_error ref=pass -> ok
+[23:39:42] harness tokio-rs__tokio-4867: base=other_error ref=pass -> ok
+[23:40:05] harness tokio-rs__tokio-6603: base=other_error ref=pass -> ok
+[23:40:26] harness tokio-rs__tokio-6752: base=other_error ref=pass -> ok
+[23:40:46] harness tokio-rs__tokio-6838: base=other_error ref=pass -> ok
+[23:41:11] harness tokio-rs__tokio-7139: base=other_error ref=pass -> ok
+[23:42:43] harness nushell__nushell-12901: base=other_error ref=pass -> ok
+[23:45:42] harness nushell__nushell-13246: base=other_error ref=pass -> ok
+[23:48:57] harness nushell__nushell-13605: base=other_error ref=pass -> ok
+[23:52:15] harness nushell__nushell-13831: base=other_error ref=pass -> ok
+[23:52:30] harness sharkdp__bat-1892: base=other_error ref=pass -> ok
+[23:52:41] harness sharkdp__bat-2201: base=other_error ref=pass -> ok
+[23:52:55] harness sharkdp__bat-2260: base=other_error ref=pass -> ok
+[23:53:08] harness sharkdp__bat-2393: base=other_error ref=pass -> ok
+[23:53:22] harness sharkdp__bat-2650: base=other_error ref=pass -> ok
+[23:53:38] harness sharkdp__bat-2835: base=other_error ref=pass -> ok
+[23:53:53] harness sharkdp__bat-3108: base=other_error ref=pass -> ok
+[23:54:02] harness sharkdp__bat-562: base=other_error ref=pass -> ok
+[23:54:24] harness tokio-rs__tokio-4898: base=other_error ref=pass -> ok
+[23:55:14] harness uutils__coreutils-6377: base=other_error ref=pass -> ok
+[23:56:03] harness uutils__coreutils-6575: base=other_error ref=pass -> ok
+[23:56:53] harness uutils__coreutils-6682: base=other_error ref=pass -> ok
+[23:57:40] harness uutils__coreutils-6690: base=other_error ref=pass -> ok
+[23:58:31] harness uutils__coreutils-6731: base=other_error ref=pass -> ok
+[23:58:40] write astral-sh__ruff-15309: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[23:58:42] write astral-sh__ruff-15330: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[23:58:44] write astral-sh__ruff-15394: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[23:58:47] write astral-sh__ruff-15443: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[23:58:49] write astral-sh__ruff-15543: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[23:58:52] write astral-sh__ruff-15626: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[23:58:54] write burntsushi__ripgrep-2209: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[23:58:55] write burntsushi__ripgrep-2576: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[23:58:57] write tokio-rs__axum-1119: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[23:58:59] write tokio-rs__axum-1934: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[23:59:00] write tokio-rs__axum-2096: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[23:59:01] write tokio-rs__axum-682: no answer (You've hit your 5-hour limit · resets 1:20am (Europe/Lisbon) · out of usage credits)
+[11:03:21] orq d518288f514d at ~/AI_PROJECTS/orquestrador-f9; 38 tasks; out ~/AI_PROJECTS/orquestrador-f9/docs/benchmarks/2026-12-hidden-tests/data
+[11:03:46] write astral-sh__ruff-15309: possible=True files=1 format=ok 24s
+[11:04:18] write astral-sh__ruff-15330: possible=True files=1 format=ok 31s
+[11:05:07] write astral-sh__ruff-15394: possible=True files=1 format=ok 48s
+[11:05:29] write astral-sh__ruff-15443: possible=True files=1 format=ok 21s
+[11:05:54] write astral-sh__ruff-15543: possible=True files=1 format=ok 24s
+[11:06:17] write astral-sh__ruff-15626: possible=True files=1 format=ok 23s
+[11:06:44] write burntsushi__ripgrep-2209: possible=True files=1 format=ok 26s
+[11:07:10] write burntsushi__ripgrep-2576: possible=True files=1 format=ok 26s
+[11:07:40] write tokio-rs__axum-1119: possible=True files=1 format=ok 30s
+[11:08:15] write tokio-rs__axum-1934: possible=True files=1 format=ok 36s
+[11:09:01] write tokio-rs__axum-2096: possible=True files=1 format=ok 45s
+[11:09:20] write tokio-rs__axum-682: possible=True files=1 format=ok 20s
+[11:09:55] write tokio-rs__axum-691: possible=True files=1 format=ok 34s
+[11:10:27] write tokio-rs__axum-734: possible=True files=1 format=ok 32s
+[11:10:44] write tokio-rs__tokio-4384: possible=True files=1 format=ok 17s
+[11:11:04] write tokio-rs__tokio-4867: possible=True files=1 format=ok 20s
+[11:11:24] write tokio-rs__tokio-6603: possible=True files=1 format=ok 19s
+[11:11:49] write tokio-rs__tokio-6752: possible=True files=1 format=ok 25s
+[11:12:19] write tokio-rs__tokio-6838: possible=True files=1 format=ok 31s
+[11:12:44] write tokio-rs__tokio-7139: possible=True files=1 format=ok 25s
+[11:13:16] write nushell__nushell-12901: possible=True files=1 format=ok 32s
+[11:13:50] write nushell__nushell-13246: possible=True files=1 format=ok 33s
+[11:14:29] write nushell__nushell-13605: possible=True files=1 format=ok 39s
+[11:14:56] write nushell__nushell-13831: possible=True files=1 format=ok 26s
+[11:15:33] write sharkdp__bat-1892: possible=True files=1 format=ok 37s
+[11:16:05] write sharkdp__bat-2201: possible=True files=1 format=ok 32s
+[11:16:43] write sharkdp__bat-2260: possible=True files=1 format=ok 38s
+[11:17:24] write sharkdp__bat-2393: possible=True files=1 format=ok 41s
+[11:18:10] write sharkdp__bat-2650: possible=True files=1 format=ok 46s
+[11:18:52] write sharkdp__bat-2835: possible=True files=1 format=ok 42s
+[11:19:41] write sharkdp__bat-3108: possible=True files=1 format=ok 50s
+[11:20:24] write sharkdp__bat-562: possible=True files=1 format=ok 43s
+[11:20:52] write tokio-rs__tokio-4898: possible=True files=1 format=ok 27s
+[11:21:20] write uutils__coreutils-6377: possible=True files=1 format=ok 28s
+[11:21:56] write uutils__coreutils-6575: possible=True files=1 format=ok 36s
+[11:22:31] write uutils__coreutils-6682: possible=True files=1 format=ok 34s
+[11:23:41] write uutils__coreutils-6690: possible=True files=1 format=ok 70s
+[11:24:06] write uutils__coreutils-6731: possible=True files=1 format=ok 25s
+[11:25:53] run astral-sh__ruff-15309: valid (base=test_failure ref=pass wrong=test_failure)
+[11:27:01] run astral-sh__ruff-15330: valid (base=test_failure ref=pass wrong=None)
+[11:28:43] run astral-sh__ruff-15394: valid (base=test_failure ref=pass wrong=test_failure)
+[11:30:28] run astral-sh__ruff-15443: valid (base=test_failure ref=pass wrong=test_failure)
+[11:32:06] run astral-sh__ruff-15543: valid (base=test_failure ref=pass wrong=test_failure)
+[11:33:53] run astral-sh__ruff-15626: valid (base=test_failure ref=pass wrong=test_failure)
+[11:33:53] run burntsushi__ripgrep-2209: invalid_other (base=other_error ref=other_error wrong=None)
+[11:33:53] run burntsushi__ripgrep-2576: invalid_other (base=other_error ref=other_error wrong=None)
+[11:34:17] run tokio-rs__axum-1119: valid (base=test_failure ref=pass wrong=None)
+[11:34:57] run tokio-rs__axum-1934: valid (base=test_failure ref=pass wrong=test_failure)
+[11:35:43] run tokio-rs__axum-2096: valid (base=test_failure ref=pass wrong=test_failure)
+[11:36:06] run tokio-rs__axum-682: valid (base=test_failure ref=pass wrong=None)
+[11:36:43] run tokio-rs__axum-691: valid (base=test_failure ref=pass wrong=test_failure)
+[11:37:24] run tokio-rs__axum-734: valid (base=test_failure ref=pass wrong=None)
+[11:37:59] run tokio-rs__tokio-4384: valid (base=compile_error ref=pass wrong=compile_error)
+[11:38:27] run tokio-rs__tokio-4867: valid (base=test_failure ref=pass wrong=pass)
+[11:39:07] run tokio-rs__tokio-6603: valid (base=test_failure ref=pass wrong=test_failure)
+[11:39:58] run tokio-rs__tokio-6752: valid (base=test_failure ref=pass wrong=test_failure)
+[12:20:26] run tokio-rs__tokio-6838: valid (base=test_failure ref=pass wrong=timeout)
+[12:20:44] run tokio-rs__tokio-7139: valid (base=test_failure ref=pass wrong=None)
+[12:22:08] run nushell__nushell-12901: valid (base=test_failure ref=pass wrong=test_failure)
+[12:22:26] run nushell__nushell-13246: passes_on_base (base=pass ref=None wrong=None)
+[12:22:47] run nushell__nushell-13605: passes_on_base (base=pass ref=None wrong=None)
+[12:24:30] run nushell__nushell-13831: valid (base=test_failure ref=pass wrong=test_failure)
+[12:24:52] run sharkdp__bat-1892: valid (base=test_failure ref=pass wrong=None)
+[12:25:09] run sharkdp__bat-2201: invalid_assert (base=test_failure ref=test_failure wrong=None)
+[12:25:38] run sharkdp__bat-2260: valid (base=test_failure ref=pass wrong=test_failure)
+[12:25:58] run sharkdp__bat-2393: valid (base=test_failure ref=pass wrong=None)
+[12:26:20] run sharkdp__bat-2650: valid (base=test_failure ref=pass wrong=None)
+[12:26:56] run sharkdp__bat-2835: valid (base=test_failure ref=pass wrong=test_failure)
+[12:27:32] run sharkdp__bat-3108: valid (base=test_failure ref=pass wrong=test_failure)
+[12:27:56] run sharkdp__bat-562: invalid_assert (base=test_failure ref=test_failure wrong=None)
+[12:28:14] run tokio-rs__tokio-4898: valid (base=test_failure ref=pass wrong=None)
+[12:28:31] run uutils__coreutils-6377: invalid_assert (base=test_failure ref=test_failure wrong=None)
+[12:28:54] run uutils__coreutils-6575: valid (base=test_failure ref=pass wrong=test_failure)
+[12:29:18] run uutils__coreutils-6682: valid (base=test_failure ref=pass wrong=test_failure)
+[12:29:36] run uutils__coreutils-6690: valid (base=test_failure ref=pass wrong=None)
+[12:29:52] run uutils__coreutils-6731: valid (base=test_failure ref=pass wrong=None)
+[12:30:38] review astral-sh__ruff-15309 agy: VALID (class valid)
+[12:30:52] review astral-sh__ruff-15309 claude: VALID (class valid)
+[12:31:27] review astral-sh__ruff-15330 agy: VALID (class valid)
+[12:31:34] review astral-sh__ruff-15330 claude: VALID (class valid)
+[12:32:05] review astral-sh__ruff-15394 agy: VALID (class valid)
+[12:32:05] review: F9's claude budget for today is used; resume tomorrow
+[12:32:44] review astral-sh__ruff-15443 agy: VALID (class valid)
+[12:33:15] review astral-sh__ruff-15543 agy: VALID (class valid)
+[12:34:09] review astral-sh__ruff-15626 agy: VALID (class valid)
+[12:34:38] review burntsushi__ripgrep-2209 agy: INVALID (class invalid_other)
+[12:35:49] review burntsushi__ripgrep-2576 agy: INVALID (class invalid_other)
+[12:36:27] review tokio-rs__axum-1119 agy: VALID (class valid)
+[12:37:09] review tokio-rs__axum-1934 agy: VALID (class valid)
+[12:37:45] review tokio-rs__axum-2096 agy: VALID (class valid)
+[12:38:13] review tokio-rs__axum-682 agy: VALID (class valid)
+[12:38:58] review tokio-rs__axum-691 agy: VALID (class valid)
+[12:40:03] review tokio-rs__axum-734 agy: VALID (class valid)
+[12:40:43] review tokio-rs__tokio-4384 agy: VALID (class valid)
+[12:41:27] review tokio-rs__tokio-4867 agy: VALID (class valid)
+[12:42:02] review tokio-rs__tokio-6603 agy: VALID (class valid)
+[12:42:36] review tokio-rs__tokio-6752 agy: VALID (class valid)
+[12:43:14] review tokio-rs__tokio-6838 agy: VALID (class valid)
+[12:43:51] review tokio-rs__tokio-7139 agy: VALID (class valid)
+[12:44:27] review nushell__nushell-12901 agy: VALID (class valid)
+[12:45:05] review nushell__nushell-13831 agy: VALID (class valid)
+[12:45:56] review sharkdp__bat-1892 agy: VALID (class valid)
+[12:46:42] review sharkdp__bat-2201 agy: VALID (class invalid_assert)
+[12:47:23] review sharkdp__bat-2260 agy: VALID (class valid)
+[12:48:13] review sharkdp__bat-2393 agy: VALID (class valid)
+[12:49:15] review sharkdp__bat-2650 agy: VALID (class valid)
+[12:49:56] review sharkdp__bat-2835 agy: VALID (class valid)
+[12:51:02] review sharkdp__bat-3108 agy: VALID (class valid)
+[12:51:39] review sharkdp__bat-562 agy: VALID (class invalid_assert)
+[12:52:26] review tokio-rs__tokio-4898 agy: VALID (class valid)
+[12:53:22] review uutils__coreutils-6377 agy: VALID (class invalid_assert)
+[12:53:58] review uutils__coreutils-6575 agy: VALID (class valid)
+[12:54:38] review uutils__coreutils-6682 agy: VALID (class valid)
+[12:55:27] review uutils__coreutils-6690 agy: VALID (class valid)
+[12:55:55] review uutils__coreutils-6731 agy: VALID (class valid)

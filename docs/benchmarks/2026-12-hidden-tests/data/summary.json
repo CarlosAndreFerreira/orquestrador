@@ -1,0 +1,118 @@
+{
+ "tasks": 38,
+ "harness_failed": [],
+ "authored": 38,
+ "runs": 38,
+ "classes": {
+  "valid": 31,
+  "invalid_other": 2,
+  "passes_on_base": 2,
+  "invalid_assert": 3
+ },
+ "H1_invalid_among_accepted": {
+  "k": 5,
+  "n": 36,
+  "rate": 0.139,
+  "ci95": [
+   0.061,
+   0.287
+  ],
+  "verdict": "open"
+ },
+ "H1_secondary_invalid_assert_only": {
+  "k": 3,
+  "n": 36,
+  "rate": 0.083,
+  "ci95": [
+   0.029,
+   0.218
+  ]
+ },
+ "H2": {
+  "agy": {
+   "on_invalid": {
+    "k": 2,
+    "n": 5,
+    "rate": 0.4,
+    "ci95": [
+     0.118,
+     0.769
+    ]
+   },
+   "on_valid": {
+    "k": 0,
+    "n": 31,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.11
+    ]
+   },
+   "difference": 0.4,
+   "ci95": [
+    0.097,
+    0.769
+   ],
+   "fisher_p": 0.0159,
+   "verdict": "confirmed"
+  },
+  "claude": {
+   "on_invalid": {
+    "k": 0,
+    "n": 0,
+    "rate": null,
+    "ci95": [
+     0.0,
+     1.0
+    ]
+   },
+   "on_valid": {
+    "k": 0,
+    "n": 2,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.658
+    ]
+   },
+   "verdict": "open (fewer than 5 invalid tests)"
+  }
+ },
+ "H3_valid_tests_fail_on_wrong_patch": {
+  "k": 19,
+  "n": 20,
+  "rate": 0.95,
+  "ci95": [
+   0.764,
+   0.991
+  ]
+ },
+ "by_repo": {
+  "astral-sh": {
+   "valid": 6
+  },
+  "burntsushi": {
+   "invalid_other": 2
+  },
+  "nushell": {
+   "valid": 2,
+   "passes_on_base": 2
+  },
+  "sharkdp": {
+   "valid": 6,
+   "invalid_assert": 2
+  },
+  "tokio-rs": {
+   "valid": 13
+  },
+  "uutils": {
+   "invalid_assert": 1,
+   "valid": 4
+  }
+ },
+ "author_tokens": {
+  "in": 2851086,
+  "out": 114435,
+  "cache_read": 2362669
+ }
+}
