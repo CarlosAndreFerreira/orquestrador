@@ -10,6 +10,7 @@ Agent-written code is executed here, so every command runs in the sandbox withou
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -26,6 +27,77 @@ class Check:
     # The command ran out of time. It is not the same as failing: a check that did not finish says nothing
     # about the code, and a caller that treats it as a failure is reading the clock, not the change.
     timed_out: bool = False
+    # The command could not run at all: its program was not found or could not be executed (exit 126/127, or the
+    # shell's "command not found" for one of the command's own programs). That is not a failure of the code
+    # either. On 2026-12-19, cargo was missing from the PATH of runs started as systemd units, and most of F6's
+    # probes printed "cargo: comando não encontrado" and were counted as confirmed rejections (erratum: PR #23).
+    # `missing` names the program when the output does.
+    could_not_run: bool = False
+    missing: str = ""
+
+
+# The shell's own line for a program it did not find, in English and Portuguese (LANG is passed to the sandbox):
+# "bash: line 1: cargo: command not found", "bash: linha 1: cargo: comando não encontrado", "sh: 1: cargo: not
+# found". Anchored on the shell's prefix, so a test that prints such text by itself does not match.
+_NOT_FOUND_RE = re.compile(r"^(?:ba)?sh: (?:(?:line|linha) \d+: |\d+: )?(\S+): "
+                           r"(?:command not found|comando não encontrado|not found)\s*$", re.M)
+# Programs that run the next word as the program: `timeout 600 cargo test` runs cargo.
+_WRAPPERS = {"timeout", "env", "nice", "nohup", "exec", "command", "time", "stdbuf", "ionice"}
+_SHELL_WORDS = {"if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in",
+                "function", "select", "time", "!", "{", "}", "[[", "]]"}
+
+
+def programs(command: str, until_path_changes: bool = False) -> list[str]:
+    """The programs a shell command line runs, as far as it can be read without running it: the first word of
+    each part between `&&`, `||`, `;`, `|` and newlines, after any `VAR=value`. Words with a `/` (a script in the
+    repository or the acceptance directory), shell keywords and words with expansions or quotes are left out:
+    they are not looked up on PATH, or cannot be known in advance. With until_path_changes, reading stops at
+    anything that can change PATH for what follows (`source`/`.` such as a virtualenv's activate, `export`,
+    `PATH=...`), since what runs after it is looked up on a PATH that only exists then."""
+    command = re.sub(r"\d*[<>]&(?:\d+|-)|&>>?", " > ", command)   # 2>&1, >&2, &>file: redirections, not `&`
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:              # unbalanced quotes: take the first word, which is still the program
+        tokens = command.split()[:1]
+    out, first, wrapped = [], True, False
+    for tok in tokens:
+        if tok and set(tok) <= set(";&|()\n"):
+            first = True
+            continue
+        if not first:
+            continue
+        if until_path_changes and (tok.startswith("PATH=") or tok in ("source", ".", "export", "eval")):
+            break
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok) or tok[0] in "<>" or re.match(r"^\d+[<>]", tok):
+            continue                # VAR=value or a redirection before the program
+        if wrapped and (tok.startswith("-") or re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", tok)):
+            continue                # a wrapper's options and duration: `timeout -k 5 600 cargo`
+        first = False
+        if tok in _SHELL_WORDS:
+            first = tok not in ("in", "case", "for", "select", "function")   # `if cargo test` runs cargo
+            continue
+        if "/" in tok or any(ch in tok for ch in "$`'\"\\*?[]{}<>~"):
+            continue
+        out.append(tok)
+        if tok in _WRAPPERS:
+            first, wrapped = True, True     # the wrapper is a program too, and so is what it runs
+        else:
+            wrapped = False
+    return list(dict.fromkeys(out))
+
+
+def could_not_run(command: str, status: str, output: str) -> tuple[bool, str]:
+    """(True, program) when a check's command did not run rather than ran and failed. Exit 126 (found, not
+    executable) and 127 (not found) are what the shell returns for that. The shell's not-found line also counts,
+    but only for a program the command itself names: a pipe (`cargo test | tail`) or `|| exit 1` hides the 127."""
+    said = [m.group(1) for m in _NOT_FOUND_RE.finditer(output)]
+    own = programs(command)
+    named = next((p for p in said if p in own), "")
+    if status in ("exit:126", "exit:127") or status.startswith("error:"):
+        return True, named or (said[0] if said else (own[0] if own else ""))
+    return (True, named) if named else (False, "")
 
 
 def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool, ro: tuple = (),
@@ -38,7 +110,9 @@ def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool,
         r = proc.run(cmd, cwd=cwd, timeout=timeout)
         outs.append(f"$ {c}\n{r.output.strip()}\n[{r.status}]")
         if not r.ok:
-            return Check(False, "\n".join(outs), timed_out=r.status == "timeout")
+            cnr, missing = could_not_run(c, r.status, r.output) if r.status != "timeout" else (False, "")
+            return Check(False, "\n".join(outs), timed_out=r.status == "timeout", could_not_run=cnr,
+                         missing=missing)
     return Check(True, "\n".join(outs))
 
 
@@ -74,6 +148,11 @@ def acceptance_fails_on_base(repo: Path, base: str, tests_dir: Path, command: st
             r = acceptance(wt, tests_dir, command, sandboxed=sandboxed, network=network)
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt)], capture_output=True)
+    if r.could_not_run:
+        # A command that did not run failed for no reason the tests know about: it passes nothing, including
+        # this control. ok is False and the caller reads why. (A timeout still counts as failing: a hidden test
+        # for a hang is meant to hang on the base.)
+        return Check(False, r.output, could_not_run=True, missing=r.missing)
     return Check(not r.ok, r.output)
 
 
@@ -194,3 +273,36 @@ def gate_on_base(worktree: Path, base: str, commands: list[str], timeout: float 
         finally:
             subprocess.run(["git", "-C", str(worktree), "worktree", "remove", "--force", str(wt)],
                            capture_output=True)
+
+
+def preflight(commands: list[str], cwd: Path | None = None, sandboxed: bool = True) -> tuple[list[str], str]:
+    """(missing programs, PATH) for the programs these commands run, looked up the way a check will run them:
+    inside the sandbox, with its clean environment and its PATH. The sandbox inherits PATH from the process that
+    started orq, and a systemd unit, an MCP client or a desktop app may start it without ~/.cargo/bin. Call
+    sandbox.configure first: `sandbox.ro` and `sandbox.env` decide what the sandbox can see."""
+    progs = list(dict.fromkeys(p for c in commands for p in programs(c, until_path_changes=True)))
+    script = ('for p in "$@"; do command -v -- "$p" >/dev/null 2>&1 || printf "MISSING:%s\\n" "$p"; done; '
+              'printf "PATH=%s\\n" "$PATH"')
+    cwd = Path(cwd).resolve() if cwd else None
+    cmd = ["bash", "-c", script, "orq-preflight", *progs]
+    if sandboxed:
+        cmd = sandbox.wrap(cmd, ro=(cwd,) if cwd else (), no_network=True, clean_env=True)
+    r = proc.run(cmd, cwd=cwd, timeout=60)
+    if not r.ok:
+        raise RuntimeError(f"preflight could not run ({r.status}): {r.output.strip()[-500:]}")
+    lines = r.output.splitlines()
+    missing = [ln.removeprefix("MISSING:") for ln in lines if ln.startswith("MISSING:")]
+    path = next((ln.removeprefix("PATH=") for ln in reversed(lines) if ln.startswith("PATH=")), "")
+    return missing, path
+
+
+def preflight_message(missing: list[str], path: str) -> str:
+    return (f"not found inside the sandbox: {', '.join(missing)}. PATH there: {path or '(empty)'}. "
+            "The sandbox inherits PATH from the process that started orq (a systemd unit, an MCP client or a "
+            "desktop app may have a shorter one). Start orq with that program on PATH, or set PATH in "
+            "sandbox.env and bind its directory in sandbox.ro.")
+
+
+def plan_commands(tasks) -> list[str]:
+    """Every gate and acceptance command of a plan's tasks."""
+    return [c for t in tasks for c in [*t.gate, *([t.acceptance_cmd] if t.acceptance_cmd else [])]]

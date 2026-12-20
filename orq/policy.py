@@ -160,6 +160,10 @@ def can_approve(status: str, stage: str, branch: str | None) -> tuple[bool, str]
                else "every rung of the ladder failed its checks")
         return False, (f"{why}, so the work is not finished and approving it would not make it so. "
                        "`orq status` has the output; fix it and run the task again")
+    if stage == "acceptance_could_not_run":
+        return False, ("the task never ran: the hidden tests' command could not run on the base commit (a "
+                       "program missing from the sandbox's PATH), so they proved nothing. "
+                       "Fix the environment (`orq doctor --plan`) and run the plan again")
     if stage == "acceptance_review":
         return False, ("the task never ran: a reviewer doubted the hidden tests before the first round. "
                        'There is no work to approve. Fix the tests, or set review.acceptance = "warn" '

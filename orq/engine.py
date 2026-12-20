@@ -626,9 +626,10 @@ class Engine:
             # claimed or merely failed for some other reason. The diff is already in the commit, so what is
             # kept here is the part that exists nowhere else: what the reviewer invented, and what it printed.
             self.state.event("probe", run_id, task.id, who,
-                             outcome="timed_out" if res.timed_out else
+                             outcome="timed_out" if res.timed_out else "could_not_run" if res.could_not_run else
                              ("confirmed" if not res.ok else "not_confirmed"),
-                             probe=probe[:2000], output=res.output[-4000:], timeout_s=seconds)
+                             probe=probe[:2000], output=res.output[-4000:], timeout_s=seconds,
+                             **({"missing": res.missing} if res.could_not_run else {}))
             if res.timed_out:
                 # A probe that did not finish demonstrates nothing, and on a large compiled project the usual
                 # reason is that building the test binary takes longer than the limit. Rejecting on it would
@@ -636,6 +637,15 @@ class Engine:
                 # SUSPECT with no probe already goes: to a person.
                 return ("needs_human", reasons + [f"the probe did not finish in {seconds}s, so the defect is "
                         f"neither confirmed nor ruled out: {probe}", res.output[-1500:]], tc, "")
+            if res.could_not_run:
+                # The probe's program was not found or could not be executed (exit 126/127, "command not
+                # found"). It tested nothing, so it confirms nothing: most of F6's probes were "cargo: comando
+                # não encontrado", counted as confirmed (erratum: PR #23). Like an unfinished probe, it goes to
+                # a person.
+                what = f"{res.missing} was not found or could not be executed" if res.missing else \
+                    "its program was not found or could not be executed"
+                return ("needs_human", reasons + [f"the probe could not run ({what}), so the defect is neither "
+                        f"confirmed nor ruled out: {probe}", res.output[-1500:]], tc, "")
             if not res.ok:
                 return ("rejected", reasons + [f"probe failed as predicted: {probe}", res.output[-1500:]], tc,
                         probe)
@@ -720,6 +730,15 @@ class Engine:
             # Checked in the clone: a merged base exists only there.
             c = verify.acceptance_fails_on_base(wt, base, task.acceptance_dir, task.acceptance_cmd, self.sandboxed,
                                                  network=task.acceptance_network)
+            if c.could_not_run:
+                # Failing on the base proves something only if the tests ran. A runner that is not on the
+                # sandbox's PATH fails every test on every commit, so this stops before any round.
+                why = f"{c.missing or 'its program'} was not found or could not be executed"
+                st.set_task(run_id, task.id, "needs_human", stage="acceptance_could_not_run",
+                            reason=f"the acceptance command could not run on the base commit ({why}), so the "
+                                   f"hidden tests prove nothing yet: {task.acceptance_cmd}\n{c.output[-1200:]}")
+                self.cleanup(repo, wt)
+                return "needs_human"
             if not c.ok:
                 st.set_task(run_id, task.id, "invalid_acceptance", reason="acceptance tests pass on the base commit")
                 self.cleanup(repo, wt)
@@ -800,10 +819,12 @@ class Engine:
                     res = verify.probe(wt, rejected.probe, timeout=cfg["review"].get("probe_timeout", 120),
                                        sandboxed=self.sandboxed)
                     st.event("probe", run_id, task.id, outcome="timed_out" if res.timed_out else
-                             ("still_fails" if not res.ok else "passes"))
-                    if not res.ok and not res.timed_out:
-                        # Out of time says nothing about the fix. Let the reviewer look instead of failing the
-                        # round over a command that never ran.
+                             "could_not_run" if res.could_not_run else
+                             ("still_fails" if not res.ok else "passes"),
+                             **({"missing": res.missing} if res.could_not_run else {}))
+                    if not res.ok and not res.timed_out and not res.could_not_run:
+                        # Out of time, or a program not found, says nothing about the fix. Let the reviewer look
+                        # instead of failing the round over a command that never ran.
                         ok, stage, out = False, "review", res.output
                 timing = (t_exec - t_round, time.monotonic() - t_exec)
                 if not ok:

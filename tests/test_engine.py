@@ -867,3 +867,62 @@ class ParallelTasksTest(DependsOnTest):
         report = st.run("r1")["report"]
         self.assertIn("The run did not finish", report)
         self.assertIn("boom", report)
+
+
+class CouldNotRunFlowTest(unittest.TestCase):
+    """A probe or a hidden test whose program is missing ran nothing, so it decides nothing (2026-12-19)."""
+    MISSING = "orq-no-such-prog-xyz"
+
+    def setUp(self):
+        self._ask = cloud.ask_json
+
+    def tearDown(self):
+        cloud.ask_json = self._ask
+
+    def test_a_probe_that_could_not_run_goes_to_a_person_not_to_rejected(self):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        cfg["review"]["when"] = "always"
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        rounds = []
+        def fake_local(run_id, task, wt, model, prompt, n):
+            rounds.append(n)
+            (wt / "m.py").write_text("def f():\n    return 2\n")
+            return "exit:0", True
+        def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
+            if schema is cloud.ACCEPTANCE_SCHEMA:
+                return CloudResult(True, {"verdict": "VALID", "reasons": []}, "", 1.0)
+            return CloudResult(True, {"verdict": "SUSPECT", "reasons": ["off by one"],
+                                      "probe": f"{self.MISSING} test --lib f"}, "", 1.0)
+        eng.local_round = fake_local
+        cloud.ask_json = fake_ask
+        st.add_run("r1", str(pf), str(repo))
+        res = eng.run("r1", plan_mod.load(pf, repo), repo)
+        self.assertEqual(res["t1"], "needs_human", "a probe that never ran confirms nothing")
+        self.assertEqual(len(rounds), 1, "the executor is not sent back over a command that never ran")
+        d = st.tasks("r1")[0]["detail"]
+        self.assertTrue(any("could not run" in r and self.MISSING in r for r in d["reasons"]), d["reasons"])
+        probes = [json.loads(e["detail"]) | {"outcome": e["outcome"]} for e in st.events("r1")
+                  if e["kind"] == "probe"]
+        self.assertEqual([p["outcome"] for p in probes], ["could_not_run"])
+        self.assertEqual(probes[0]["missing"], self.MISSING)
+
+    def test_hidden_tests_that_cannot_run_on_the_base_stop_the_task_before_any_round(self):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
+        repo, pf, cfg = setup(tmp)
+        plan = json.loads(pf.read_text())
+        plan["tasks"][0]["acceptance"]["command"] = f"{self.MISSING} -m unittest"
+        pf.write_text(json.dumps(plan))
+        st = State(tmp / "state" / "orq.db")
+        eng = Engine(cfg, st, mem=FakeMem())
+        rounds = []
+        eng.local_round = lambda *a: rounds.append(1) or ("exit:0", True)
+        cloud.ask_json = lambda *a, **k: self.fail("no reviewer is asked about tests that never ran")
+        st.add_run("r1", str(pf), str(repo))
+        res = eng.run("r1", plan_mod.load(pf, repo), repo)
+        self.assertEqual(res["t1"], "needs_human", "not invalid_acceptance, and not a pass of the control")
+        self.assertEqual(rounds, [])
+        d = st.tasks("r1")[0]["detail"]
+        self.assertEqual(d["stage"], "acceptance_could_not_run")
+        self.assertIn(self.MISSING, d["reason"])
