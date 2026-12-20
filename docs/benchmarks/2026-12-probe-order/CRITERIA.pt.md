@@ -9,7 +9,9 @@ limiares e regras de decisão escritos antes, três respostas possíveis por hip
 ## 1. Pergunta
 
 A F6 (braço C1) mediu que a sonda confirmou 22 das 23 suspeitas levantadas sobre patches corretos (agy 16 de 16,
-Claude 6 de 7). O relatório explica-o com uma hipótese que os dados não podiam testar: um revisor que já decidiu
+Claude 6 de 7). **Errata de 2026-12-20:** a maior parte dessas sondas correu sem `cargo`. Corridas outra vez com ele, 20
+das 22 que se podem refazer continuam a falhar (agy 15 de 16, Claude 5 de 6); ver a errata no `README.md` da F6.
+A pergunta desta experiência mantém-se; os números da secção 2 devem ser revistos antes de congelar. O relatório explica-o com uma hipótese que os dados não podiam testar: um revisor que já decidiu
 que o patch está errado escreve um comando que falha nele.
 
 Esta experiência testa essa hipótese manipulando só uma coisa: **como se pede a prova executável ao revisor**.
