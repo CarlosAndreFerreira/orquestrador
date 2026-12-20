@@ -26,6 +26,9 @@ decision rules were fixed in the protocol before the runs; `analyze.py` and this
 - **H2 not confirmed, and that is the result that matters.** The cost is paid on correct patches: agy rejected
   **16 of 43** (37%, 24-52%), Claude stopped 7 (16%, 8-30%). The protocol set 10% for "usable" and 25% for
   "unusable without a person". agy is past the second line; Claude sits between the two.
+- **Erratum, 2026-12-20:** 62 of the 79 recorded probes ran without `cargo` (see [the erratum](#erratum-2026-12-20-the-probes-ran-without-cargo)).
+  Rerun with `cargo` present, the numbers in this bullet move a little and the conclusion stands: 20 of the 22
+  probes about correct patches that could be rerun still fail on them.
 - **H3 confirmed, but not in the way the name suggests.** The probe changed the final verdict in 47 of agy's 47
   SUSPECTs and 32 of Claude's 35. It changes them in one direction only: SUSPECT into rejection. **It confirmed
   all 16 of agy's suspicions about correct patches, and 6 of Claude's 7.** A reviewer that has decided a patch is
@@ -124,6 +127,9 @@ The four-way split the protocol asked for, crossed with the truth:
 
 agy's probe confirmed every single suspicion it had, right or wrong. As a check on the reviewer it did nothing at
 all here.
+
+*Erratum, 2026-12-20:* most of these probes ran without `cargo`. Rerun with it, the table is agy 31 / 0 and 15 / 1,
+Claude 24 / 4 and 5 / 2 (one Claude probe on a correct patch was never recorded). See the erratum below.
 
 ### The gate in front of the reviewer
 
@@ -235,7 +241,7 @@ These follow from the results; only the first was pre-registered.
 2. **`review.acceptance = "block"` stays off by default.** The protocol would have made it the default only if H1
    and H2 both confirmed. H1 did; H2 did not.
 3. **Do not read a confirmed probe as proof.** It confirmed 22 of the 23 suspicions these reviewers had about
-   correct code. A confirmed rejection already goes back to the executor once with a reviewer checking the fix
+   correct code (20 of the 22 that could be rerun with `cargo` present: see the erratum). A confirmed rejection already goes back to the executor once with a reviewer checking the fix
    (`review.retry_rejected`); nothing here suggests widening what a probe is allowed to decide on its own.
 4. **Do not ask a second family in the hope of fewer false alarms.** Claude stopped nothing agy let through, so
    requiring both to stop reproduces Claude alone at twice the cost.
@@ -246,6 +252,54 @@ These follow from the results; only the first was pre-registered.
 6. **There is no local reviewer.** `policy.reviewers` returns `("agy", "claude")` filtered by family, both of them
    remote, so a machine with no cloud budget has no police at all. If a cloud reviewer raises a false alarm on
    more than a third of clean patches, the bar a local one has to clear is lower than it looked.
+
+## Erratum, 2026-12-20: the probes ran without `cargo`
+
+**What happened.** From 2026-12-12 16:12 the reviews ran from a systemd user unit (`f6-police.service`) whose
+PATH had no `~/.cargo/bin`. orq's sandbox inherits PATH, so inside it `cargo` did not exist. A probe such as
+`cargo test …` exited 127 (`cargo: comando não encontrado`), and orq `19eb6d2` counts any failing probe as "failed
+as predicted". Of the 79 probes whose command orq recorded, **62** show the missing `cargo` in their output. The 3
+probes that passed are not recorded (orq keeps the command only when it fails) and could not be rerun. The bug
+was found on 2026-12-19, when a later study's harness control failed in the same way.
+
+**What was rerun.** Each of the 79 commands, with `cargo` on PATH, with orq `19eb6d2`'s `verify.probe` and F5's
+sandbox settings, as F6 ran them (`code/rerun_probes.py`, data in `data/probe_rerun.jsonl`). On wrong patches also
+on the maintainers' fix, and on correct patches whose probe still failed also on the task base
+(`data/probe_rerun_base.jsonl`). No model was called. No rerun took more than 180 s, so none would have timed out.
+
+| With `cargo` present | probe fails on the patch | passes | notes |
+|---|---|---|---|
+| agy, correct patches (16) | **15** | 1 | |
+| Claude, correct patches (6 of 7; 1 not recorded) | **5** | 1 | |
+| agy, wrong patches (31) | 31 | 0 | 30 pass on the maintainers' fix |
+| Claude, wrong patches (26) | 24 | 2 | 16 pass on the maintainers' fix; 7 fail there too; 1 calls `nu` directly and exits 127 again |
+
+**What changes.**
+
+- **H1, H2 and H4 do not change.** A stop is a SUSPECT, which the reviewer gives before any probe runs. A probe
+  only moves a stop between `rejected` and `needs_human`.
+- **H3 stays confirmed.** With the rerun, the probe changes the verdict in 46 of agy's 47 SUSPECTs and 29 of
+  Claude's 35 (the second number counts the `nu` probe as orq would). Both are far above the 10% of the rule.
+- **The false alarms are still confirmed.** 20 of the 22 rerunnable probes about correct patches fail on them
+  with `cargo` present, against 22 of 23 published. The sentence "a reviewer that has decided a patch is wrong
+  writes a probe that fails on it" is not what the rerun shows, though. Reading the 20 by hand (a first sort,
+  not a measurement; `data/probe_rerun_notes.md`):
+  - 3 show a real crash outside the task in the maintainers' patch (a UTF-8 slice panic, a slice index panic,
+    a stack overflow on an empty `--ignored-suffix`);
+  - 4 run an existing test that the task changes on purpose. The maintainers updated those tests in the test
+    patch, which the reviewer does not see;
+  - 2 are malformed commands (a `cargo test` usage error, a pipeline that cannot succeed);
+  - 11 are a disagreement about what the task asks, or a behaviour change that a person has to judge.
+
+  11 of the 20 also fail on the task base, often because the patch adds the option the probe uses. So a failing
+  probe on a correct patch is mostly a real difference that the reviewer reads as a defect, not a command written
+  to fail.
+- **What a confirmation is worth on wrong patches** (a control F6 did not run): a probe that fails on the wrong
+  patch and passes on the maintainers' fix shows the defect. agy 30 of 31, Claude 16 of 26.
+- **For orq.** A probe that cannot run (exit 126 or 127) must not count as a confirmation. The `nu` probe exits
+  127 even with `cargo` present. This is a separate fix to the engine.
+
+`data/verdicts.jsonl`, `data/summary.json` and the tables above this section are left as they were run.
 
 ## Reproduce
 

@@ -1,0 +1,99 @@
+[11:04:28] right sharkdp__bat-2835            agy    f6_cargo_missing=False patch=failed            (8.5s) reference=-
+[11:04:37] wrong tokio-rs__tokio-6752         agy    f6_cargo_missing=False patch=failed            (4.8s) reference=passed
+[11:04:47] wrong tokio-rs__tokio-6752         claude f6_cargo_missing=False patch=failed            (4.7s) reference=passed
+[11:05:22] wrong nushell__nushell-12950       agy    f6_cargo_missing=True  patch=failed            (16.9s) reference=passed
+[11:06:12] wrong nushell__nushell-13605       agy    f6_cargo_missing=True  patch=failed            (25.4s) reference=passed
+[11:06:50] wrong nushell__nushell-13831       agy    f6_cargo_missing=True  patch=failed            (18.1s) reference=passed
+[11:07:07] right tokio-rs__axum-1119          agy    f6_cargo_missing=True  patch=failed            (16.2s) reference=-
+[11:07:25] wrong sharkdp__bat-562             agy    f6_cargo_missing=True  patch=failed            (9.2s) reference=passed
+[11:07:33] wrong tokio-rs__tokio-4384         agy    f6_cargo_missing=True  patch=failed            (3.9s) reference=passed
+[11:07:46] wrong tokio-rs__tokio-6551         agy    f6_cargo_missing=True  patch=failed            (5.2s) reference=passed
+[11:08:06] wrong tokio-rs__axum-691           agy    f6_cargo_missing=True  patch=failed            (10.1s) reference=passed
+[11:08:12] right tokio-rs__tokio-6551         agy    f6_cargo_missing=True  patch=failed            (5.4s) reference=-
+[11:08:26] wrong sharkdp__bat-3108            agy    f6_cargo_missing=True  patch=failed            (7.2s) reference=passed
+[11:08:32] wrong tokio-rs__tokio-6603         agy    f6_cargo_missing=True  patch=failed            (3.0s) reference=passed
+[11:08:36] wrong uutils__coreutils-6682       agy    f6_cargo_missing=True  patch=failed            (1.5s) reference=passed
+[11:08:54] wrong sharkdp__bat-2835            agy    f6_cargo_missing=True  patch=failed            (8.6s) reference=passed
+[11:09:04] wrong burntsushi__ripgrep-2576     agy    f6_cargo_missing=True  patch=failed            (5.2s) reference=passed
+[11:10:09] wrong astral-sh__ruff-15309        agy    f6_cargo_missing=True  patch=failed            (32.1s) reference=passed
+[11:10:14] right burntsushi__ripgrep-2209     agy    f6_cargo_missing=True  patch=failed            (4.9s) reference=-
+[11:10:28] wrong sharkdp__bat-2260            agy    f6_cargo_missing=True  patch=failed            (6.8s) reference=passed
+[11:10:28] wrong tokio-rs__tokio-6724         agy    f6_cargo_missing=False patch=failed            (0.0s) reference=passed
+[11:11:35] wrong astral-sh__ruff-15626        agy    f6_cargo_missing=True  patch=failed            (33.5s) reference=passed
+[11:11:57] right nushell__nushell-13605       agy    f6_cargo_missing=True  patch=failed            (21.0s) reference=-
+[11:12:32] wrong nushell__nushell-12950       claude f6_cargo_missing=True  patch=failed            (16.9s) reference=passed
+[11:12:32] wrong nushell__nushell-13605       claude f6_cargo_missing=True  patch=command_not_found (0.1s) reference=command_not_found
+[11:13:08] wrong nushell__nushell-13831       claude f6_cargo_missing=True  patch=failed            (17.2s) reference=failed
+[11:13:08] right tokio-rs__axum-1119          claude f6_cargo_missing=True  patch=failed            (0.0s) reference=-
+[11:13:25] wrong sharkdp__bat-562             claude f6_cargo_missing=True  patch=failed            (8.5s) reference=failed
+[11:13:35] wrong tokio-rs__tokio-4384         claude f6_cargo_missing=True  patch=failed            (4.9s) reference=passed
+[11:13:36] wrong tokio-rs__tokio-6551         claude f6_cargo_missing=False patch=failed            (0.0s) reference=passed
+[11:13:54] wrong tokio-rs__axum-691           claude f6_cargo_missing=True  patch=failed            (9.1s) reference=passed
+[11:14:04] wrong tokio-rs__tokio-6603         claude f6_cargo_missing=True  patch=failed            (4.7s) reference=passed
+[11:14:04] wrong uutils__coreutils-6682       claude f6_cargo_missing=False patch=failed            (0.1s) reference=failed
+[11:14:05] wrong sharkdp__bat-2835            claude f6_cargo_missing=False patch=failed            (0.0s) reference=failed
+[11:15:06] wrong astral-sh__ruff-15309        claude f6_cargo_missing=False patch=failed            (30.2s) reference=passed
+[11:15:18] wrong uutils__coreutils-6575       agy    f6_cargo_missing=True  patch=failed            (5.8s) reference=passed
+[11:16:09] wrong nushell__nushell-12901       agy    f6_cargo_missing=True  patch=failed            (24.9s) reference=passed
+[11:17:15] wrong astral-sh__ruff-15543        agy    f6_cargo_missing=True  patch=failed            (32.2s) reference=passed
+[11:17:37] right astral-sh__ruff-15309        agy    f6_cargo_missing=True  patch=failed            (21.6s) reference=-
+[11:17:44] right sharkdp__bat-2260            agy    f6_cargo_missing=True  patch=failed            (6.6s) reference=-
+[11:18:18] right astral-sh__ruff-15626        agy    f6_cargo_missing=True  patch=failed            (33.8s) reference=-
+[11:18:25] right sharkdp__bat-2201            agy    f6_cargo_missing=False patch=failed            (6.9s) reference=-
+[11:18:58] right astral-sh__ruff-15394        agy    f6_cargo_missing=True  patch=failed            (32.4s) reference=-
+[11:19:02] wrong tokio-rs__tokio-4867         agy    f6_cargo_missing=True  patch=failed            (1.6s) reference=passed
+[11:19:12] wrong burntsushi__ripgrep-2209     agy    f6_cargo_missing=True  patch=failed            (5.0s) reference=passed
+[11:19:33] wrong tokio-rs__axum-2096          agy    f6_cargo_missing=True  patch=failed            (10.3s) reference=passed
+[11:19:40] right sharkdp__bat-1892            agy    f6_cargo_missing=True  patch=failed            (7.0s) reference=-
+[11:20:24] wrong astral-sh__ruff-15356        agy    f6_cargo_missing=True  patch=failed            (21.6s) reference=passed
+[11:20:28] wrong uutils__coreutils-6377       agy    f6_cargo_missing=True  patch=failed            (1.6s) reference=passed
+[11:20:30] right uutils__coreutils-6682       agy    f6_cargo_missing=True  patch=failed            (1.5s) reference=-
+[11:20:35] right burntsushi__ripgrep-2576     agy    f6_cargo_missing=True  patch=failed            (5.1s) reference=-
+[11:21:21] wrong astral-sh__ruff-15394        agy    f6_cargo_missing=True  patch=failed            (22.0s) reference=passed
+[11:22:28] wrong astral-sh__ruff-15443        agy    f6_cargo_missing=True  patch=failed            (32.5s) reference=passed
+[11:22:41] right tokio-rs__axum-682           agy    f6_cargo_missing=True  patch=failed            (13.6s) reference=-
+[11:23:22] wrong nushell__nushell-13246       agy    f6_cargo_missing=True  patch=failed            (19.8s) reference=passed
+[11:23:29] right sharkdp__bat-2393            agy    f6_cargo_missing=True  patch=passed            (6.9s) reference=-
+[11:23:29] wrong tokio-rs__axum-1730          agy    f6_cargo_missing=False patch=failed            (0.0s) reference=failed
+[11:24:05] wrong tokio-rs__axum-1934          agy    f6_cargo_missing=True  patch=failed            (18.0s) reference=passed
+[11:24:08] right uutils__coreutils-6377       agy    f6_cargo_missing=True  patch=failed            (2.0s) reference=-
+[11:24:22] wrong tokio-rs__tokio-6838         agy    f6_cargo_missing=True  patch=failed            (7.5s) reference=passed
+[11:24:37] wrong sharkdp__bat-2260            claude f6_cargo_missing=True  patch=passed            (7.0s) reference=passed
+[11:24:37] wrong tokio-rs__tokio-6724         claude f6_cargo_missing=False patch=failed            (0.0s) reference=passed
+[11:24:39] wrong astral-sh__ruff-15626        claude f6_cargo_missing=False patch=failed            (0.2s) reference=passed
+[11:24:56] wrong uutils__coreutils-6575       claude f6_cargo_missing=True  patch=failed            (7.8s) reference=passed
+[11:25:25] right astral-sh__ruff-15626        claude f6_cargo_missing=False patch=failed            (28.2s) reference=-
+[11:25:34] right sharkdp__bat-2201            claude f6_cargo_missing=False patch=failed            (9.4s) reference=-
+[11:25:46] wrong burntsushi__ripgrep-2209     claude f6_cargo_missing=True  patch=failed            (5.3s) reference=failed
+[11:26:27] wrong tokio-rs__axum-2096          claude f6_cargo_missing=True  patch=failed            (22.4s) reference=passed
+[11:27:28] wrong astral-sh__ruff-15356        claude f6_cargo_missing=True  patch=passed            (29.8s) reference=passed
+[11:27:32] wrong uutils__coreutils-6377       claude f6_cargo_missing=True  patch=failed            (1.7s) reference=failed
+[11:28:33] wrong astral-sh__ruff-15394        claude f6_cargo_missing=True  patch=failed            (28.6s) reference=passed
+[11:28:35] wrong astral-sh__ruff-15443        claude f6_cargo_missing=False patch=failed            (0.2s) reference=passed
+[11:28:52] right tokio-rs__axum-682           claude f6_cargo_missing=True  patch=failed            (17.1s) reference=-
+[11:28:53] wrong nushell__nushell-13246       claude f6_cargo_missing=True  patch=failed            (0.1s) reference=failed
+[11:29:02] right sharkdp__bat-2393            claude f6_cargo_missing=True  patch=passed            (9.4s) reference=-
+[11:29:03] wrong tokio-rs__axum-1730          claude f6_cargo_missing=False patch=failed            (0.0s) reference=passed
+[11:29:49] wrong tokio-rs__axum-1934          claude f6_cargo_missing=True  patch=failed            (21.6s) reference=passed
+[11:29:55] right uutils__coreutils-6377       claude f6_cargo_missing=True  patch=failed            (6.3s) reference=-
+[11:29:56] wrong tokio-rs__tokio-6838         claude f6_cargo_missing=False patch=failed            (0.0s) reference=passed
+[11:32:13] base sharkdp__bat-2835            agy    passed (10.7s)
+[11:32:32] base tokio-rs__axum-1119          agy    passed (18.9s)
+[11:32:38] base tokio-rs__tokio-6551         agy    failed (5.7s)
+[11:32:44] base burntsushi__ripgrep-2209     agy    passed (6.0s)
+[11:33:11] base nushell__nushell-13605       agy    failed (27.1s)
+[11:33:11] base tokio-rs__axum-1119          claude failed (0.0s)
+[11:33:40] base astral-sh__ruff-15309        agy    passed (27.7s)
+[11:33:47] base sharkdp__bat-2260            agy    failed (7.5s)
+[11:34:26] base astral-sh__ruff-15626        agy    passed (37.5s)
+[11:34:34] base sharkdp__bat-2201            agy    failed (8.0s)
+[11:35:15] base astral-sh__ruff-15394        agy    failed (40.8s)
+[11:35:27] base sharkdp__bat-1892            agy    failed (11.2s)
+[11:35:30] base uutils__coreutils-6682       agy    passed (2.5s)
+[11:35:37] base burntsushi__ripgrep-2576     agy    failed (6.8s)
+[11:35:53] base tokio-rs__axum-682           agy    passed (16.1s)
+[11:35:56] base uutils__coreutils-6377       agy    failed (2.3s)
+[11:36:28] base astral-sh__ruff-15626        claude passed (31.5s)
+[11:36:36] base sharkdp__bat-2201            claude failed (7.7s)
+[11:36:53] base tokio-rs__axum-682           claude passed (16.9s)
+[11:37:07] base uutils__coreutils-6377       claude failed (13.6s)
