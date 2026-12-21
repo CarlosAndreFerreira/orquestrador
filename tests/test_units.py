@@ -1126,6 +1126,19 @@ class CouldNotRunTest(unittest.TestCase):
             ("cargo test", "exit:101", "test result: FAILED. 0 passed; 1 failed", (False, "")),
             ("cargo test", "exit:1", "bash: line 1: foo: command not found", (False, "")),
             ("cargo test", "exit:1", "    cargo: command not found  (printed by a test)", (False, "")),
+            # F9: cargo ran, but no test did (ripgrep has `autotests = false`); old and new wording
+            ("cargo test --test hid", "exit:101", "error: no test target named `hid`.\nAvailable test targets:",
+             (True, "cargo test target `hid`")),
+            ("RUSTFLAGS='--cfg x' cargo test -p a --test=hid | tail", "exit:0",
+             "error: no test target named `hid` in default-run packages", (True, "cargo test target `hid`")),
+            ("cargo test --test 'hid*'", "exit:101", "error: no test target matches pattern `hid*` in default-run",
+             (True, "cargo test target `hid*`")),
+            # not the target this command asks for, or not cargo speaking
+            ("cargo test --test hidden", "exit:101", "error: no test target named `hid`.", (False, "")),
+            ("cargo test --test hid", "exit:101", "left: \"error: no test target named `hid`.\"", (False, "")),
+            ("cargo test --test hid", "exit:101", "error[E0425]: cannot find function `f`", (False, "")),
+            # a program the task has to write: failing without it is a real failure
+            ("cargo test --bin new", "exit:101", "error: no bin target named `new`.", (False, "")),
         ]
         for cmd, status, out, want in cases:
             self.assertEqual(verify.could_not_run(cmd, status, out), want, (cmd, status, out))
@@ -1148,6 +1161,27 @@ class CouldNotRunTest(unittest.TestCase):
         self.assertFalse(c.ok, "tests that never started did not fail on the base")
         self.assertTrue(c.could_not_run)
         self.assertEqual(c.missing, MISSING)
+
+    def test_a_test_target_cargo_does_not_have_does_not_pass_the_base_control(self):
+        # a shell function stands in for cargo, so the test needs no Rust toolchain
+        cmd = "cargo() { echo 'error: no test target named `hid`.'; return 101; }; cargo test --test hid"
+        def check(files):
+            acc = Path(tempfile.mkdtemp()) / "acc"
+            for f in files:
+                (acc / f).parent.mkdir(parents=True, exist_ok=True)
+                (acc / f).write_text("")
+            return verify.acceptance_fails_on_base(repo, "HEAD", acc, cmd, sandboxed=self.sb)
+        repo = git_repo({"Cargo.toml": "[package]\nautotests = false\n", "src/lib.rs": ""})
+        c = check(["tests/hid.rs"])
+        self.assertFalse(c.ok, c.output)
+        self.assertTrue(c.could_not_run)
+        self.assertEqual(c.missing, "cargo test target `hid`")
+        self.assertTrue(check(["tests/other.rs"]).could_not_run, "the command names a file nobody wrote")
+        # The crate is what the task has to write: the tests cannot exist for cargo before it does.
+        for f in ("crates/new/tests/hid.rs", "crates/new/tests/hid/main.rs"):
+            c = check([f])
+            self.assertTrue(c.ok, f"{f}: {c.output}")
+            self.assertFalse(c.could_not_run)
 
     def test_preflight_names_the_missing_program_and_the_path(self):
         missing, path = verify.preflight([f"{MISSING} test", "python3 -m unittest && git status"], self.repo,
