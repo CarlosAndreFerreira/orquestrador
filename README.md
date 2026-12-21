@@ -176,7 +176,8 @@ cd ~/AI_PROJECTS/orquestrador
 bin/orq doctor
 ```
 
-`doctor` checks the tools, the configured models in Ollama, the sandbox and the free memory.
+`doctor` checks the tools, the configured models in Ollama, the sandbox and the free memory. It also starts
+`claude --version` inside the sandbox, because a CLI on your PATH can still be invisible there.
 
 ## Use
 

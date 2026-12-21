@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -805,6 +806,65 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("opencode", d_oc)
         self.assertIn("pi", seen)
         self.assertIn("opencode", seen)
+
+
+@unittest.skipUnless(sandbox.available(), "needs bwrap")
+class ClaudeInHomeTest(unittest.TestCase):
+    """The official installer puts `claude` in ~/.local, and the sandbox empties the home directory. On 2026-12-21
+    that made every Claude call fail with "output is not JSON" while doctor said true."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="orq-home-"))
+        self.versions = self.home / ".local/share/claude/versions"
+        (self.home / ".local/bin").mkdir(parents=True)
+        self.versions.mkdir(parents=True)
+        self.secret = self.home / ".local/share/keyrings/login.keyring"
+        self.secret.parent.mkdir()
+        self.secret.write_text("secret")
+        self.cli = self.versions / "9.9"
+        self.link = self.home / ".local/bin/claude"
+        self.link.symlink_to(self.cli)
+        self.install("#!/bin/sh\n"
+                     f"[ -e '{self.secret}' ] && seen=yes || seen=no\n"
+                     'printf \'{"structured_output": {"secret_seen": "%s"}}\\n\' "$seen"\n')
+        env = mock.patch.dict(os.environ, {"HOME": str(self.home),
+                                           "PATH": f"{self.home}/.local/bin:/usr/local/bin:/usr/bin:/bin"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(shutil.rmtree, self.home, True)
+
+    def install(self, script):
+        self.cli.write_text(script)
+        self.cli.chmod(0o755)
+
+    def test_a_claude_in_the_home_directory_runs_and_its_neighbours_stay_hidden(self):
+        r = cloud.claude_json("p", {"type": "object"}, "opus", self.home / ".local/bin", timeout=20)
+        self.assertTrue(r.ok, r.error + r.text)
+        self.assertEqual(r.data, {"secret_seen": "no"})
+        self.assertIs(cloud.claude_starts(), True)
+
+    def test_only_the_directory_of_the_binary_is_bound(self):
+        self.assertEqual(sandbox.program("claude"), (str(self.cli.resolve()), (self.versions.resolve(),)))
+        self.assertEqual(sandbox.program("sh"), ("sh", ()), "a system program is already visible")
+        self.assertEqual(sandbox.program("orq-no-such-tool-39f1"), ("orq-no-such-tool-39f1", ()))
+        self.link.unlink()
+        shutil.move(self.cli, self.home / "claude")
+        with mock.patch.dict(os.environ, {"PATH": str(self.home)}):
+            f = (self.home / "claude").resolve()
+            self.assertEqual(sandbox.program("claude"), (str(f), (f,)), "never the whole home directory")
+
+    def test_a_claude_that_cannot_start_is_unavailable_and_doctor_says_so(self):
+        self.link.unlink()                    # on PATH nowhere: bwrap cannot start it
+        r = cloud.claude_json("p", {"type": "object"}, "opus", self.home / ".local/bin", timeout=20)
+        self.assertFalse(r.ok)
+        self.assertTrue(cloud.unavailable(r.error), r.error)
+        self.assertIn("inside the sandbox", cloud.claude_starts())
+
+    def test_a_bad_answer_is_still_a_bad_answer(self):
+        self.install("#!/bin/sh\necho 'file not found, sorry'\n")
+        r = cloud.claude_json("p", {"type": "object"}, "opus", self.home / ".local/bin", timeout=20)
+        self.assertEqual(r.error, "output is not JSON")
+        self.assertFalse(cloud.unavailable(r.error))
 
 
 if __name__ == "__main__":
