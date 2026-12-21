@@ -261,3 +261,11 @@ código e dos dados de entrada estão em `data/FROZEN`. A partir daqui, só emen
   `data/orq_events.jsonl`, para o relatório depender só de `data/`. Os ficheiros congelados foram verificados em
   2026-12-10: todos os hashes de `data/FROZEN` coincidem.
 - **Preços de tabela:** a secção 7 pedia os preços escritos antes do run; não foram escritos. O relatório dá só tokens.
+
+### Emenda de 2026-12-21 (errata, depois dos runs medidos)
+
+- **A secção 6 estava errada na rede.** Diz que "nos braços locais, a rede só chega ao Ollama". A sandbox do orq nunca
+  cortou a rede ao agente; só o cargo corria offline. Em 39 dos 190 runs medidos, o agente viu linhas da correção
+  oficial ou dos testes escondidos antes de as escrever (35 pela internet, 4 só pelo registo local do cargo). A
+  medição, o efeito nas comparações e o que deixa de ser válido estão na errata do `README.md`. Os resultados ficam
+  como foram corridos.

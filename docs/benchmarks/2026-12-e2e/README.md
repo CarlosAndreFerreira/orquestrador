@@ -12,6 +12,12 @@ review, advisor and cloud events of the 76 measured orq runs, exported from orq'
 [`code/analyze.py`](code/analyze.py) (output: [`data/summary.json`](data/summary.json)). The statistics were fixed in
 the protocol before the runs; `analyze.py` and this report were written after them.
 
+> **Erratum, 2026-12-21: the agents had the internet, and some copied the maintainers' fix.** In 39 of the 190
+> measured runs, lines of the fix or of the hidden tests reached the agent before it wrote them. The solve rates
+> below are therefore not a measure of what the models can do alone, and the +29 points for hidden-test feedback are
+> no longer supported. Read [the erratum](#erratum-2026-12-21-the-agents-could-fetch-the-fix) before using any number
+> from this report.
+
 ## Summary
 
 - **H1 not confirmed: orq and plain Pi solved the same tasks.** With hidden-test feedback, orq (A1) and Pi + qwen4
@@ -24,7 +30,7 @@ the protocol before the runs; `analyze.py` and this report were written after th
   - **Review:** 18 reviews on 13 tasks (Gemini via Antigravity), which orq makes by design on riskier diffs.
   With one run per task and about 4 tasks of run-to-run noise, "the ladder did not help" is a direction, not a
   measured difference.
-- **Hidden-test feedback is the large effect: +29 points.** Without it, orq (A0) solved 27 of 38; with it (A1),
+- **Hidden-test feedback is the large effect: +29 points** (*not supported any more, see the erratum*). Without it, orq (A0) solved 27 of 38; with it (A1),
   38 of 38. All 11 differences go the same way (McNemar p = 0.001; 95% interval +13.9 to +44.8 points).
 - **H0 confirmed: without feedback, orq stops at the first patch that compiles.** Only 2 of 38 A0 tasks (5%) reached
   a second round. In 11 tasks orq reported `passed` and the code was wrong. None of those 11 patches was reviewed:
@@ -54,8 +60,8 @@ faster and with no cloud calls. The ladder's switch to other local models and th
 An arm C (Claude Code + Opus on the user's subscription) was in the protocol. The user removed it after the pilot and
 before the freeze, to shorten the run; its hypothesis H2 went with it. No OpenRouter money was spent.
 
-All local arms used the same executor prompt, the same sandbox (bubblewrap, no network for cargo, the repository and
-its own build folder writable), the same supervision limits (900 s per round; stop after 240 s idle, 420 s without a
+All local arms used the same executor prompt, the same sandbox (bubblewrap, cargo told to stay offline but the
+network open: see the erratum; the repository and its own build folder writable), the same supervision limits (900 s per round; stop after 240 s idle, 420 s without a
 first edit, or 600 s without a model request) and the same judge.
 
 ## Tasks and judge
@@ -172,6 +178,73 @@ These follow from the results; none is tested yet.
 3. **Report why a run crashed.** During the pilot, orq marked crashed runs as `crashed` and printed nothing; the
    reason was only in memory.
 
+## Erratum, 2026-12-21: the agents could fetch the fix
+
+**What happened.** The protocol says that in the local arms "the network only reaches Ollama" (section 6). That was
+never true. orq's sandbox kept the host's network, and only cargo was told to stay offline. Agents used it: they
+cloned the project from GitHub or downloaded the pull request, and read the fix and its tests. It was found on
+2026-12-21 in the pilot of a later study (F8), where both arms did it on bat-2650.
+
+A second way needed no network. The sandbox shows `~/.cargo/registry`, which holds later releases of some of the
+projects under test (axum 0.6.20, tokio 1.48 and 1.54), with the fix inside.
+
+**How it was measured.** `code/upstream_access.py` reads the agents' logs of all 190 runs (output:
+`data/upstream_access.jsonl`). A run counts as "saw the fix" when a line that the maintainers' fix or the hidden test
+patch adds came back from a download, from something downloaded before, or from the cargo registry. The line must have
+20 characters or more, be absent from the task's base repository, and not have been written by the agent earlier. No
+model was called. This is a lower bound: a description of the fix, or a later rewrite of it, does not count.
+
+| Arm | Used the internet | Saw the fix: internet | cargo registry only | Total | Solved, of those | Solved without seeing it |
+|---|---|---|---|---|---|---|
+| A0 orq, no feedback | 7 | 6 | 3 | **9** of 38 | 7 | 20 of 29 |
+| A1 orq, hidden-test feedback | 15 | 14 | 0 | **14** of 38 | 14 | 24 of 24 |
+| B Pi + qwen4, same feedback | 11 | 10 | 1 | **11** of 38 | 11 | 27 of 27 |
+| D Freehand, 1 round | 6 | 4 | 0 | **4** of 38 | 4 | 21 of 34 |
+| E mini-SWE-agent, 1 round | 4 | 1 | 0 | **1** of 38 | 1 | 23 of 37 |
+
+Seeing the fix does not prove that the run needed it. The two columns on the right say what is known, not what the
+rate would have been.
+
+**The comparisons again.** First on the tasks where neither arm of the pair saw the fix (H3: neither arm in its first
+round), then on all 38 with every run that saw it counted as not solved. The first is a selected set, because agents
+look for help on the tasks they find hard. The second is a worst case. Neither replaces a clean run.
+
+| Pair | Published | Neither saw the fix | Seen = not solved |
+|---|---|---|---|
+| A1 − B (**H1**) | 0 against 0, p = 1.0 | 20 tasks: 0 against 0, p = 1.0 (−16.1 to +16.1) | 4 against 7, p = 0.55 |
+| A0 − A1 (value of feedback) | 0 against 11, p = 0.001 | 18 tasks: 0 against 2, p = 0.5 (−32.8 to +8.2) | 4 against 8, p = 0.39 |
+| B round 1 − D (**H3**) | 5 against 2, p = 0.45 | 29 tasks: 3 against 1, p = 0.63 (−7.9 to +21.5) | 5 against 3, p = 0.73 |
+| B round 1 − E | 6 against 2, p = 0.29 | 31 tasks: 4 against 1, p = 0.38 (−5.3 to +24.1) | |
+| D − E | 6 against 5, p = 1.0 | 33 tasks: 3 against 5, p = 0.73 (−22.8 to +11.2) | |
+
+**What changes.**
+
+- **The absolute rates are not valid as a measure of the models.** 38 of 38 in particular: 14 of A1's tasks and 11 of
+  B's were solved with the fix in view.
+- **"Hidden-test feedback is the large effect" is no longer supported.** In 7 of the 11 tasks that only A1 solved, A1
+  had seen the fix. The direction is the same without them, but 2 tasks against 0 shows nothing. Feedback also gives an
+  agent more rounds in which to go and look: 10 of A1's 14 cases came in round 2 or later.
+- **H1 stays not confirmed,** and the study says less about it than it seemed to. The ceiling was partly made of
+  copied fixes.
+- **"Solves them as well as the full ladder" is weaker too.** B solved 4 tasks after round 1 without seeing the fix,
+  A1 6.
+- **H0 stays.** 11 A0 patches were wrong and reported as `passed`, and none was reviewed. Two of the 11 were wrong
+  even though the agent had seen lines of a fix.
+- **H3 stays not significant.**
+- **Time and cloud calls** were measured as they happened, but on runs that include searching the web.
+
+**Not affected:** the judge and the controls, which run no agent.
+
+**Also found.** Each run's repository had one branch and no later commits in its history, but `git clone` from a local
+path copies every object. The fix was in the object store, readable by its hash without a network. No run searched for
+such objects. The warm build folders were a third way: the controls had compiled the hidden tests there, and the
+judge and the acceptance check compiled them again. No run read those binaries.
+
+**What a clean run needs:** the network limited to the model's endpoint, a clone made with `--no-local`, a cargo
+registry without later releases of the project under test, and this scan after every run.
+
+`data/results.jsonl`, `data/summary.json` and the tables above this section are left as they were run.
+
 ## Reproduce
 
 ```bash
@@ -181,6 +254,7 @@ python3 controls.py                                # negative and positive contr
 python3 run_f5.py --pilot-all                      # pilot (data/pilot.jsonl)
 python3 run_f5.py --all --rep 1                    # measured runs (data/results.jsonl); resumable: code/resume.sh
 python3 analyze.py                                 # data/summary.json
+python3 upstream_access.py                         # data/upstream_access.jsonl (needs the runs' local logs)
 ```
 
 Machine: AMD Ryzen AI MAX+ 395, Radeon 8060S (Vulkan), 128 GB unified memory, CachyOS (Linux 7.3.8), Ollama 0.40.21
