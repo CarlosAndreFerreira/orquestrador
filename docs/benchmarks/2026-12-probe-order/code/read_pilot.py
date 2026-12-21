@@ -54,13 +54,19 @@ def main() -> None:
         if r["arm"] in ("A", "B") and r["verdict"] not in ("APPROVE", "SUSPECT"):
             problems.append(f"{name}: verdict {r['verdict']!r}")
         if r["arm"] == "A" and r["verdict"] == "SUSPECT" and not r["probe"]:
-            problems.append(f"{name}: SUSPECT but the review event holds no command (orq older than 4f22f43?)")
+            problems.append(f"{name}: SUSPECT but the review event holds no command (orq older than f6aecc7?)")
         if r["arm"] == "A" and r["probe"] and (r["orq_verdict"] == "rejected") != trees.rejected(r) \
                 and st["patch"] != "unstable":
             problems.append(f"{name}: orq said {r['orq_verdict']}, the study's own runs say "
                             f"rejected={trees.rejected(r)}")
         if r["arm"] == "C" and trees.differs(r["runs"]) != bool(r["class"]):
             problems.append(f"{name}: difference shown is {trees.differs(r['runs'])} but class is {r['class']!r}")
+        for t in trees.TREES:
+            if st[t] == "could_not_run":
+                prog = r["runs"][t][0].get("missing") or "?"
+                problems.append(f"{name}: on {t} the command could not run (program {prog!r}). If it is cargo, "
+                                "it is the machine; if the reviewer named a program that is not installed, it is "
+                                "an answer and stays")
         if r["probe"] and set(r["runs"]) != set(trees.TREES):
             problems.append(f"{name}: ran on {sorted(r['runs'])}, not on the three trees")
         base = (r["runs"].get("base") or [{}])[0].get("tail", "")
@@ -70,6 +76,8 @@ def main() -> None:
 
     ran = sum(statuses.values())
     print(f"\ntrees run: {ran}   " + "   ".join(f"{k} {v}" for k, v in sorted(statuses.items())))
+    if ran and statuses["could_not_run"] / ran > 0.2:
+        problems.append(f"{statuses['could_not_run']} of {ran} trees could not run: this is the machine (F6's erratum)")
     if ran and statuses["pass"] == 0:
         problems.append("no command passed on any tree: this is the sandbox or the toolchain, not the patches")
     if ran and statuses["timeout"] / ran > 0.2:

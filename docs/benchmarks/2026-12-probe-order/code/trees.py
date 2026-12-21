@@ -5,7 +5,13 @@ review, and the maintainer's reference patch. This file turns those runs into th
 Nothing here asks a model anything, and nothing here is a judgement: it is the deterministic oracle of
 CRITERIA.pt.md 4.
 
-A run is {"status": "pass" | "fail" | "timeout", "sig": str, "tail": str}. A tree is the list of its runs.
+A run is {"status": "pass" | "fail" | "timeout" | "could_not_run", "sig": str, "tail": str}, with "missing"
+(the program) on a could_not_run. A tree is the list of its runs.
+
+Two of those statuses say nothing about the code, and nothing here reads them as if they did. A timeout did not
+finish. A could_not_run never started: its program was not found or could not be executed. F6 counted 62 such
+commands as confirmed defects, because cargo was missing from the PATH of the unit that ran them (its erratum
+of 2026-12-20); orq has told the two apart since f6aecc7, and this study keeps the distinction in every tree.
 """
 from __future__ import annotations
 
@@ -13,6 +19,7 @@ import hashlib
 import re
 
 TREES = ("base", "patch", "ref")
+SAYS_NOTHING = ("none", "unstable", "timeout", "could_not_run")
 
 # The copy a probe runs in has a random name, and cargo prints it.
 _WS = re.compile(r"\S*orq-probe-[^/\s]+/ws")
@@ -50,8 +57,8 @@ def stable(runs: list[dict] | None, key: str = "status") -> str:
 
 
 def fails_on_patch(runs: dict) -> bool:
-    """The command failed on the patch under review, both times. A timeout or two runs that disagree confirm
-    nothing: orq sends an unfinished probe to a person, it does not reject on it."""
+    """The command ran and failed on the patch under review, both times. A timeout, a command that could not
+    run, or two runs that disagree confirm nothing: orq sends those to a person, it does not reject on them."""
     return stable(runs.get("patch")) == "fail"
 
 
@@ -62,7 +69,8 @@ def fairness(runs: dict) -> str:
       requirement_test  fails on base, fails on patch, passes on the reference: it tests what was asked
       regression        passes on base, fails on patch, passes on the reference: the patch broke something
       unfair            fails on the reference too: the maintainer's own fix does not pass it
-      undetermined      the base or the reference did not give a stable answer
+      undetermined      the base or the reference did not give a stable answer, or the command did not finish
+                        or could not run there
     """
     if not fails_on_patch(runs):
         return "not_confirmed"
@@ -79,9 +87,12 @@ def fairness(runs: dict) -> str:
 
 
 def differs(runs: dict, first: str = "base", second: str = "patch") -> bool:
-    """Arm C: the command behaves differently on the two trees, and each tree agrees with itself."""
+    """Arm C: the command ran to the end on both trees, each tree agrees with itself, and the two behave
+    differently. A command that timed out or could not run on one of them shows no difference in behaviour."""
+    if stable(runs.get(first)) in SAYS_NOTHING or stable(runs.get(second)) in SAYS_NOTHING:
+        return False
     a, b = stable(runs.get(first), "sig"), stable(runs.get(second), "sig")
-    return a not in ("none", "unstable") and b not in ("none", "unstable") and a != b
+    return "unstable" not in (a, b) and a != b
 
 
 def rejected(row: dict) -> bool:

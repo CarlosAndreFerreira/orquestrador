@@ -95,6 +95,16 @@ check("two runs on the patch disagree: confirms nothing",
       trees.fails_on_patch({"patch": tree("fail", "pass")}), False)
 check("a timeout on the patch confirms nothing", trees.fails_on_patch({"patch": tree("timeout", "timeout")}), False)
 check("no runs at all confirm nothing", trees.fails_on_patch({}), False)
+check("a command that could not run on the patch confirms nothing (F6's erratum)",
+      trees.fails_on_patch({"patch": tree("could_not_run", "could_not_run")}), False)
+check("so a SUSPECT whose command could not run is not a rejection", trees.rejected(
+    dict(cell(1, "right", "A", True), runs=runs("could_not_run", "could_not_run", "could_not_run"))), False)
+check("it could not run on the reference: undetermined, not fair",
+      trees.fairness(runs("fail", "fail", "could_not_run")), "undetermined")
+check("C: it ran on the base and could not run on the patch: no difference in behaviour",
+      trees.differs(runs("pass", "could_not_run", "pass")), False)
+check("C: it timed out on the patch: no difference in behaviour", trees.differs(runs("pass", "timeout", "pass")),
+      False)
 
 check("same exit status, different output: a difference",
       trees.differs({"base": tree("pass", "pass", sig="x"), "patch": tree("pass", "pass", sig="y")}), True)
@@ -161,7 +171,9 @@ check("H1 confirmed: significant, and detection fell by no more than 5",
       s["hypotheses"]["H1_asking_blind_confirms_fewer_false_alarms"], "confirmed")
 check("H2 refuted: C rejects exactly what A rejects",
       s["hypotheses"]["H2_the_differential_request_confirms_fewer_false_alarms"], "refuted")
-check("arm A at 50% is inside F6's interval for agy", s["baseline_reproduces_F6"]["stable"], True)
+check("arm A at 50% is just outside F6's interval for agy (15 of 43 after the erratum: 22% to 50%)",
+      s["baseline_reproduces_F6"]["stable"], False)
+check("F6's base is the rerun with cargo present", s["baseline_reproduces_F6"]["f6"], [15, 43])
 check("A: every command that failed on a wrong patch tested the requirement",
       s["arms"]["A"]["fairness_on_wrong"], {"requirement_test": 10})
 
@@ -174,6 +186,7 @@ check("H1 is a trade when detection falls by more than 5",
 s = run(corpus({"A": (set(range(5)), set(range(10))), "B": ({0, 1}, set(range(10)))}))["families"]["agy"]
 check("H1 unanswered on 3 against 0", s["hypotheses"]["H1_asking_blind_confirms_fewer_false_alarms"],
       "unanswered")
+check("arm A at 25% is inside F6's interval", s["baseline_reproduces_F6"]["stable"], True)
 
 # B rejects more correct patches than A.
 s = run(corpus({"A": ({0}, set(range(10))), "B": (set(range(10)), set(range(10)))}))["families"]["agy"]
@@ -198,6 +211,17 @@ rows = [r for r in rows if not (r["arm"] == "B" and r["id"] in ("t0", "t1"))]
 s = run(rows)["families"]["agy"]
 check("pairs are the patches both arms answered", s["comparisons"]["A_vs_B"]["right_patches"], 18)
 check("and only those are compared", s["comparisons"]["A_vs_B"]["only_A"], 8)
+
+# Every command of arm A could not run: nothing is rejected, and the summary says how many and which program.
+rows = corpus({"A": (set(range(10)), set(range(10)))})
+for r in rows:
+    if r["verdict"] == "SUSPECT":
+        r["runs"] = {t: [{"status": "could_not_run", "sig": "x", "tail": "", "missing": "cargo"}] * 2
+                     for t in trees.TREES}
+s = run(rows)["families"]["agy"]["arms"]["A"]
+check("commands that could not run reject nothing",
+      [s["false_confirmation"]["k"], s["confirmed_detection"]["k"]], [0, 0])
+check("and are counted, with the program", [s["trees_could_not_run"], s["programs_missing"]], [60, {"cargo": 60}])
 
 print()
 print("ALL OK" if not fails else f"{len(fails)} FAILED:\n" + "\n".join(fails))

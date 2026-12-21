@@ -178,9 +178,12 @@ def main() -> None:
             runs[name] = []
             for _ in range(REPEATS):
                 res = verify.probe(wt, command, timeout=timeout, sandboxed=eng.sandboxed)
-                status = "timeout" if res.timed_out else "pass" if res.ok else "fail"
-                runs[name].append({"status": status, "sig": trees.signature(status, res.output),
-                                   "tail": res.output[-TAIL:]})
+                status = ("timeout" if res.timed_out else "could_not_run" if res.could_not_run else
+                          "pass" if res.ok else "fail")
+                run = {"status": status, "sig": trees.signature(status, res.output), "tail": res.output[-TAIL:]}
+                if res.could_not_run:
+                    run["missing"] = res.missing
+                runs[name].append(run)
         return runs
 
     def ask(step: str, tid: str, prompt: str, schema: dict, cwd: Path, family: str, used: list[str]) -> dict:
@@ -205,6 +208,16 @@ def main() -> None:
         if len(seen) != 1:
             raise RuntimeError("Engine.review did not build exactly one prompt")
         return seen[0]
+
+    # F6's erratum: its probes ran from a unit whose PATH had no cargo, and nothing said so. Look cargo up the
+    # way a probe will run, in the sandbox of the first task, before a single call is spent.
+    if cells:
+        first = all_tasks[cells[0][0]["id"]]
+        with tempfile.TemporaryDirectory(dir=common.WORK) as tmp:
+            common.configure_sandbox(first, Path(tmp))
+            missing, path = verify.preflight(["cargo --version"], Path(tmp), eng.sandboxed)
+        if missing:
+            raise SystemExit("before any call: " + verify.preflight_message(missing, path))
 
     stop: set[str] = set()
     n = 0
