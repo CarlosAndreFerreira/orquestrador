@@ -58,24 +58,30 @@
   },
   "claude": {
    "on_invalid": {
-    "k": 0,
-    "n": 0,
-    "rate": null,
+    "k": 2,
+    "n": 5,
+    "rate": 0.4,
     "ci95": [
-     0.0,
-     1.0
+     0.118,
+     0.769
     ]
    },
    "on_valid": {
     "k": 0,
-    "n": 2,
+    "n": 31,
     "rate": 0.0,
     "ci95": [
      0.0,
-     0.658
+     0.11
     ]
    },
-   "verdict": "open (fewer than 5 invalid tests)"
+   "difference": 0.4,
+   "ci95": [
+    0.097,
+    0.769
+   ],
+   "fisher_p": 0.0159,
+   "verdict": "confirmed"
   }
  },
  "H3_valid_tests_fail_on_wrong_patch": {
