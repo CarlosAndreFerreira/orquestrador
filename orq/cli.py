@@ -267,7 +267,7 @@ DOCTOR_INFO = ("sandbox_path",)
 
 def doctor(cfg: dict, plan_path: str | None = None, repo: str = ".") -> dict:
     """With a plan: also whether every gate and acceptance command's program resolves inside the sandbox."""
-    from orq import sandbox, verify
+    from orq import cloud, sandbox, verify
     from orq.resources import GIB, Ollama, mem_available
     checks = {"python>=3.11": sys.version_info >= (3, 11)}
     harness = cfg["executor"].get("harness", "pi")
@@ -283,6 +283,11 @@ def doctor(cfg: dict, plan_path: str | None = None, repo: str = ".") -> dict:
         checks["ollama"] = f"unreachable: {e}"
     checks["mem_available_gib"] = round(mem_available() / GIB, 1)
     sandbox.configure(cfg["sandbox"])
+    if checks["claude"]:
+        try:
+            checks["claude"] = cloud.claude_starts(bool(cfg["sandbox"]["enabled"]))
+        except RuntimeError as e:            # no bwrap
+            checks["claude"] = f"not checked: {e}"
     repo_p = Path(repo).resolve()
     commands = verify.plan_commands(plan_mod.load(plan_path, repo_p).tasks) if plan_path else []
     try:

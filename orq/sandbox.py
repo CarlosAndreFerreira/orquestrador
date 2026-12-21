@@ -60,6 +60,22 @@ def _already_empty(p: Path, home: Path) -> bool:
     return any(p == base or base in p.parents for base in (home.resolve(), Path("/tmp").resolve()))
 
 
+def program(name: str) -> tuple[str, tuple[Path, ...]]:
+    """(the program to start, the paths to bind read-only) for a CLI that may be installed in the home directory,
+    which the sandbox empties. The official Claude installer puts a link in ~/.local/bin to a binary in
+    ~/.local/share/claude/versions, and npm puts one in its prefix. Start the link's target and bind only the
+    directory that holds it: the top directory (~/.local) also holds the desktop keyrings."""
+    found = shutil.which(name)
+    if not found:
+        return name, ()
+    target, home = Path(found).resolve(), Path.home()
+    if not _already_empty(target, home):
+        return name, ()
+    # Never bind the home directory or /tmp themselves, only the file.
+    whole = target.parent in (home.resolve(), Path("/tmp").resolve())
+    return str(target), (target if whole else target.parent,)
+
+
 def available() -> bool:
     return shutil.which("bwrap") is not None
 

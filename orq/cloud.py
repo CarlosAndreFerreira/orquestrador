@@ -90,6 +90,23 @@ def _claude_env() -> dict:
     return env
 
 
+def _claude(sandboxed: bool) -> tuple[str, tuple[Path, ...]]:
+    return sandbox.program("claude") if sandboxed else ("claude", ())
+
+
+def claude_starts(sandboxed: bool = True) -> bool | str:
+    """Whether `claude` starts the way orq starts it, or why not. No model call. On PATH is not enough: on
+    2026-12-21 it moved from /usr/bin to ~/.local/bin, which the sandbox did not show, and doctor still said true."""
+    claude, ro = _claude(sandboxed)
+    home = Path.home()
+    r = proc.run(_wrap([claude, "--version"], rw=(home / ".claude",), ro=ro, sandboxed=sandboxed), timeout=30,
+                 env=_claude_env())
+    if r.ok:
+        return True
+    where = " inside the sandbox" if sandboxed else ""
+    return f"does not start{where} ({r.status}): {r.output.strip()[-300:]}"
+
+
 def _wrap(cmd: list[str], rw: tuple, ro: tuple, sandboxed: bool) -> list[str]:
     return sandbox.wrap(cmd, rw=rw, ro=ro) if sandboxed else cmd
 
@@ -104,7 +121,11 @@ def _parse(out: str, seconds: float) -> CloudResult:
             continue
         if isinstance(d, dict):
             return _from_summary(stream.final_result(d) or d, seconds)
-    return CloudResult(False, None, out[-2000:], seconds, error="output is not JSON")
+    # The CLI never started: proc.run's or bwrap's own message. Report it, so that the agent counts as unavailable
+    # and the next one is asked, instead of as an agent that gave a bad answer.
+    first = (out.strip().splitlines() or [""])[0]
+    error = first[:300] if first.startswith(("cannot run ", "bwrap: ")) else "output is not JSON"
+    return CloudResult(False, None, out[-2000:], seconds, error=error)
 
 
 def _from_summary(d: dict, seconds: float) -> CloudResult:
@@ -133,7 +154,8 @@ def _tokens(usage: dict) -> tuple[int, int, int]:
 
 def claude_json(prompt: str, schema: dict, model: str, cwd: Path, timeout: float = 600,
                 read_only_tools: bool = False, sandboxed: bool = True, effort: str = "") -> CloudResult:
-    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json", "--json-schema", json.dumps(schema),
+    claude, claude_ro = _claude(sandboxed)
+    cmd = [claude, "-p", prompt, "--model", model, "--output-format", "json", "--json-schema", json.dumps(schema),
            *NO_MCP]
     cmd += ["--permission-mode", "plan"] if read_only_tools else ["--tools", ""]
     cmd += ["--effort", effort] if effort else []
@@ -142,7 +164,7 @@ def claude_json(prompt: str, schema: dict, model: str, cwd: Path, timeout: float
     # process can write to ~/.claude.
     cmd += ["--safe-mode"]
     home = Path.home()
-    r = proc.run(_wrap(cmd, rw=(home / ".claude", home / ".claude.json"), ro=(cwd,), sandboxed=sandboxed),
+    r = proc.run(_wrap(cmd, rw=(home / ".claude", home / ".claude.json"), ro=(cwd, *claude_ro), sandboxed=sandboxed),
                  cwd=cwd, timeout=timeout, env=_claude_env())
     if r.status == "timeout":
         return CloudResult(False, None, "", r.seconds, error="timeout")
@@ -173,10 +195,11 @@ def _supervised(agent: str, cmd: list[str], worktree: Path, timeout: float, supe
 def claude_execute(prompt: str, model: str, worktree: Path, timeout: float = 1200, sandboxed: bool = True,
                    supervisor: dict | None = None) -> CloudResult:
     """Claude as an executor: may edit the worktree and run commands, inside the sandbox only."""
-    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose", *NO_MCP,
+    claude, claude_ro = _claude(sandboxed)
+    cmd = [claude, "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose", *NO_MCP,
            "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep"]
     home = Path.home()
-    return _supervised("claude", _wrap(cmd, rw=(worktree, home / ".claude", home / ".claude.json"), ro=(),
+    return _supervised("claude", _wrap(cmd, rw=(worktree, home / ".claude", home / ".claude.json"), ro=claude_ro,
                                        sandboxed=sandboxed), worktree, timeout, supervisor, env=_claude_env())
 
 
