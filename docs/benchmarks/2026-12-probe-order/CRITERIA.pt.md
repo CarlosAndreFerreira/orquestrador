@@ -8,11 +8,21 @@ limiares e regras de decisão escritos antes, três respostas possíveis por hip
 
 ## 1. Pergunta
 
-A F6 (braço C1) mediu que a sonda confirmou 22 das 23 suspeitas levantadas sobre patches corretos (agy 16 de 16,
-Claude 6 de 7). **Errata de 2026-12-20:** a maior parte dessas sondas correu sem `cargo`. Corridas outra vez com ele, 20
-das 22 que se podem refazer continuam a falhar (agy 15 de 16, Claude 5 de 6); ver a errata no `README.md` da F6.
-A pergunta desta experiência mantém-se; os números da secção 2 devem ser revistos antes de congelar. O relatório explica-o com uma hipótese que os dados não podiam testar: um revisor que já decidiu
-que o patch está errado escreve um comando que falha nele.
+A F6 (braço C1) publicou que a sonda confirmou 22 das 23 suspeitas levantadas sobre patches corretos, e explicou-o
+com uma hipótese que os dados não podiam testar: um revisor que já decidiu que o patch está errado escreve um
+comando que falha nele.
+
+**Errata da F6, de 2026-12-20.** A maior parte dessas sondas nunca arrancou: correram de uma unidade systemd sem
+o `cargo` no `PATH`, saíram com 127 e foram contadas como defeito confirmado. Corridas outra vez com o `cargo`,
+**20 das 22** que se podem refazer continuam a falhar no patch correto (agy 15 de 16, Claude 5 de 6). O fenómeno
+mantém-se; a explicação fica mais fraca. Lidas à mão por uma pessoa só, 11 das 20 são um desacordo sobre o que a
+tarefa pede, 4 correm um teste que a tarefa muda de propósito, 3 mostram uma falha real fora da tarefa no patch do
+mantenedor e 2 são comandos malformados. A errata conclui que uma sonda que falha num patch correto é sobretudo
+uma diferença real lida como defeito, não um comando escrito para falhar.
+
+**O que isso muda aqui.** A pergunta mantém-se e passa a ter uma resposta esperada menos favorável a H1: se o
+problema é a leitura da diferença e não a ordem do pedido, pedir a sonda às cegas (braço B) muda pouco, e o que
+interessa é quem lê a diferença contra o requisito (braço C). Fica escrito antes de correr.
 
 Esta experiência testa essa hipótese manipulando só uma coisa: **como se pede a prova executável ao revisor**.
 
@@ -25,10 +35,11 @@ do agy são os 16 SUSPECT crus.
 O que a sonda decide é outra coisa: se o patch é **rejeitado sem ninguém ver** (volta ao executor) ou se vai para
 uma pessoa. É essa a medida primária aqui:
 
-- **Confirmação falsa:** patches corretos com veredicto final `rejected`, sobre o total de corretos.
-  Na F6: agy 16 de 43, Claude 6 de 43.
-- **Deteção confirmada:** patches errados com veredicto final `rejected`, sobre o total de errados.
-  Na F6: agy 31 de 31, Claude 26 de 31.
+- **Confirmação falsa:** patches corretos rejeitados, sobre o total de corretos.
+  Na F6, com as sondas refeitas: agy 15 de 43, Claude 5 de 43 (publicado: 16 e 6).
+- **Deteção confirmada:** patches errados rejeitados, sobre o total de errados.
+  Na F6, com as sondas refeitas: agy 31 de 31, Claude 23 de 31 (publicado: 31 e 26; uma das sondas do Claude chama
+  um programa que não existe e não conta).
 
 ## 3. Os três braços
 
@@ -71,6 +82,11 @@ Esta é a parte que a F6 não tinha e que não depende de nenhum juízo. **Cada 
 três árvores:** a base, o patch em revisão e o patch de referência do mantenedor. Duas vezes em cada uma; se as duas
 corridas divergirem, o comando é `instável` e não confirma nada.
 
+**Dois resultados não dizem nada sobre o código e nunca são lidos como falha:** o comando que esgota o tempo e o
+comando que **não pôde correr** (programa não encontrado ou não executável, a marca `could_not_run` do orq desde
+`f6aecc7`). Não confirmam uma suspeita em A e B, não mostram uma diferença em C, e numa árvore de comparação
+deixam a leitura `indeterminada`. Contam-se à parte, com o nome do programa em falta. É a lição da errata.
+
 | Base | Patch | Referência | Leitura |
 |---|---|---|---|
 | falha | falha | passa | Teste do requisito, e o patch não o cumpre. É a deteção pela razão certa |
@@ -79,8 +95,10 @@ corridas divergirem, o comando é `instável` e não confirma nada.
 | qualquer | passa | qualquer | Não confirma |
 
 Num patch correto, o patch **é** a referência, por isso qualquer falha é injusta por construção. Num patch errado,
-a tabela separa pela primeira vez "apanhou o defeito" de "falhou por outra razão". O agy teve 31 de 31 na F6; não
-se sabe quantos desses 31 comandos passariam na correção do mantenedor.
+a tabela separa "apanhou o defeito" de "falhou por outra razão". A errata da F6 já fez esta conta para o braço A,
+ao refazer as sondas: das que falham no patch errado, passam na correção do mantenedor 30 de 31 no agy e 16 de 26
+no Claude. E das 20 que falham num patch correto, 11 falham também na base. Aqui a mesma conta faz-se para os três
+braços, com as mesmas regras.
 
 Para C, a medida equivalente nos patches errados é: a saída do patch difere da saída da referência nessa entrada.
 
@@ -102,7 +120,7 @@ frações. Duas comparações primárias (B contra A, C contra A), corrigidas po
 - **H2 (o diferencial):** C tem menos confirmações falsas do que A. As mesmas três respostas.
 - **H3 (o mecanismo, pelo oráculo):** nos patches errados, a fração de comandos injustos é menor em B do que em A.
   Descritiva, com intervalo; não decide nada sozinha.
-- **Verificação de base:** A tem de reproduzir a F6. Se a taxa nova do agy sair do intervalo da F6 (24% a 52%), a
+- **Verificação de base:** A tem de reproduzir a F6. Se a taxa nova do agy sair do intervalo da F6 refeita (15 de 43: 22% a 50%), a
   base não é estável e todas as comparações se leem com esse aviso. De caminho, mede-se a concordância entre as
   duas passagens de A, que a F6 deixou por medir.
 
@@ -111,7 +129,7 @@ sozinho como juiz, contagem de NOT_STATED em C, e tudo partido por `kind` do pat
 
 ### O que isto consegue ver
 
-Com 43 patches corretos e a base do agy em 16, uma queda para 6 ou menos é detetável; uma queda para 10 não é.
+Com 43 patches corretos e a base do agy em 15, uma queda para 6 ou menos é detetável; uma queda para 10 não é.
 **Com o Claude (6 de 43) não há potência para nada**: qualquer resultado é descritivo. Por isso a família primária
 é o agy.
 
@@ -133,12 +151,12 @@ hipótese justa.
   dia, para uma mudança do modelo não coincidir com um braço.
 - O identificador do modelo fica escrito em cada linha.
 - O mesmo `probe_timeout` (180 s), o mesmo sandbox e a mesma cópia da árvore nos três braços.
-- O orq fica num commit fixo durante todo o estudo, `4f22f43` ou mais recente: antes da emenda 5 da F6 o evento
-  da revisão não guardava o comando, e o braço A não teria nada para correr nas três árvores.
-- **Um ponto por provar na máquina.** Desde `07270a9` as sondas correm com o ambiente vazio. O toolchain de cada
-  tarefa chega-lhes por `sandbox.env`, que o `common.py` da F5 preenche e que sobrevive ao ambiente vazio, e o
-  `PATH` e a `HOME` são repostos. No papel está certo; a F6 correu antes dessa alteração, por isso a primeira
-  sonda do piloto é que o prova. Se as sondas falharem todas pela razão errada, é aqui que se procura.
+- O orq fica num commit fixo durante todo o estudo, `f6aecc7` ou mais recente: é desde aí que um comando que não
+  pôde correr deixa de contar como falha, e desde a emenda 5 da F6 que o evento da revisão guarda o comando.
+- **O `cargo` é procurado antes da primeira chamada.** O corredor usa o `verify.preflight` do orq no sandbox da
+  primeira tarefa e pára, a dizer o `PATH` que lá encontrou, se o `cargo` não estiver. Na F6 faltou por o estudo
+  ter sido lançado de uma unidade systemd; por isso **o piloto lança-se da mesma maneira que o estudo vai ser
+  lançado**, senão prova um ambiente que não é o do estudo.
 - Cada chamada é um processo novo do CLI do revisor. Assume-se que não há memória entre chamadas; o piloto
   verifica-o olhando para as respostas de B2 (não devem referir o comando de B1).
 

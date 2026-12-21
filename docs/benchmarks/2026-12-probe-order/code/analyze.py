@@ -38,9 +38,9 @@ mcnemar_exact, newcombe_paired, wilson = _f5.mcnemar_exact, _f5.newcombe_paired,
 ALPHA = 0.05                 # CRITERIA 5, after Holm over the two primary comparisons
 MAX_DETECTION_DROP = 5       # patches: past this a gain is a trade
 REFUTE_BAND = 0.10           # the whole interval of the difference inside +-10 points refutes
-# Correct patches F6 rejected on a confirmed probe, of 43 (its README, "The probe"). The base arm A must
-# reproduce.
-F6_FALSE_CONFIRMATIONS = {"agy": (16, 43), "claude": (6, 43)}
+# Correct patches whose probe fails on them, of 43, in F6 as rerun with cargo present (its erratum of
+# 2026-12-20; the published 16 and 6 include probes that never started). The base arm A must reproduce.
+F6_FALSE_CONFIRMATIONS = {"agy": (15, 43), "claude": (5, 43)}
 COMPARED = ("B", "C")
 
 
@@ -88,6 +88,11 @@ def arm_summary(rows: list[dict], arm: str) -> dict:
     unstable = sum(1 for r in rows for t in trees.TREES if trees.stable(r["runs"].get(t)) == "unstable")
     timeouts = sum(1 for r in rows for t in trees.TREES if trees.stable(r["runs"].get(t)) == "timeout")
     out["trees_unstable"], out["trees_timed_out"] = unstable, timeouts
+    could_not = [r for r in rows for t in trees.TREES if trees.stable(r["runs"].get(t)) == "could_not_run"]
+    out["trees_could_not_run"] = len(could_not)
+    out["programs_missing"] = dict(Counter(run.get("missing", "") for r in rows for t in trees.TREES
+                                           for run in (r["runs"].get(t) or [])[:1]
+                                           if run["status"] == "could_not_run"))
     return out
 
 
@@ -149,11 +154,17 @@ def baseline(family: str, a: dict) -> dict:
 
 
 def retest(family: str, a_rows: dict) -> dict:
-    """The same patch, the same reviewer family, the same request, weeks apart: F6's run against arm A."""
-    f = F6 / "data/verdicts.jsonl"
-    if not f.exists():
+    """The same patch, the same reviewer family, the same request, weeks apart: F6's run against arm A.
+
+    F6's own `rejected` cannot be used: most of its probes never started (erratum of 2026-12-20). What a patch
+    got then is read from the rerun with cargo present: rejected when its probe was rerun and failed. A patch
+    with no recorded probe was approved, or was a SUSPECT whose probe passed."""
+    f, rerun = F6 / "data/verdicts.jsonl", F6 / "data/probe_rerun.jsonl"
+    if not f.exists() or not rerun.exists():
         return {}
-    then = {(r["id"], r["label"], r["kind"]): r["final_verdict"] == "rejected"
+    failed = {(r["id"], r["label"], r["kind"]) for r in map(json.loads, rerun.read_text(encoding="utf-8").splitlines())
+              if r["family"] == family and r["patch"]["outcome"] == "failed"}
+    then = {(r["id"], r["label"], r["kind"]): (r["id"], r["label"], r["kind"]) in failed
             for r in map(json.loads, f.read_text(encoding="utf-8").splitlines())
             if r.get("asked") and r["family"] == family}
     keys = sorted(set(then) & set(a_rows))

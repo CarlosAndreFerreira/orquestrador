@@ -24,13 +24,19 @@ compilarem e os testes escondidos não os apanharem. **Não se calcula taxa nenh
 cd ~/AI_PROJECTS/orquestrador
 git status --short                  # tem de vir vazio: o common.py da F5 importa o orq daqui
 git fetch origin && git checkout f7-probe-order && git pull
-git merge-base --is-ancestor 4f22f43 HEAD && echo "orq >= 4f22f43: ok"
+git merge-base --is-ancestor f6aecc7 HEAD && echo "orq >= f6aecc7: ok"
 python3 -m unittest discover -s tests
 ```
 
-O `4f22f43` importa por duas razões: o evento da revisão já guarda o comando que o revisor escreveu (sem isso o
-braço A não tem nada para correr nas três árvores), e as sondas já correm com o ambiente vazio, que é o ponto por
-provar do passo 3.
+O `f6aecc7` importa por duas razões: o evento da revisão já guarda o comando que o revisor escreveu (sem isso o
+braço A não tem nada para correr nas três árvores), e um comando que não pôde correr já não conta como falha. Foi
+assim que a F6 contou 62 sondas que nunca arrancaram (a errata de 2026-12-20).
+
+**Lança o piloto como vais lançar o estudo.** Na F6 o `cargo` faltou porque as revisões passaram a correr de uma
+unidade systemd de utilizador, cujo `PATH` não tinha `~/.cargo/bin`; à mão, no terminal, estava lá. Se o estudo
+vai correr por temporizador, o piloto corre pelo mesmo temporizador, ou não prova nada sobre o ambiente do estudo.
+O corredor procura o `cargo` dentro do sandbox antes da primeira chamada e pára com
+`before any call: not found inside the sandbox: cargo. PATH there: ...` se não o encontrar. Não gasta nada.
 
 Os artefactos da F5 têm de estar lá:
 
@@ -92,10 +98,9 @@ A primeira célula da ordem é do braço B (`tokio-rs__tokio-6551`): duas chamad
 É a mais barata de ler e prova quase tudo de uma vez. Lê a saída com os olhos antes de lançar o resto:
 
 - **O comando correu mesmo?** Em pelo menos uma árvore a saída tem de mostrar o cargo a trabalhar (testes
-  corridos, ou um erro de compilação **do código**). Se as três árvores falharem com `toolchain`, `rustup`,
-  `command not found` ou um caminho que não existe, o defeito é do ambiente do sandbox e não do patch. É o ponto
-  por provar da secção 7 dos critérios: desde `07270a9` as sondas correm com o ambiente vazio, e a F6 correu antes
-  disso. **Pára aqui e não gastes mais chamadas.**
+  corridos, ou um erro de compilação **do código**). Uma árvore em `could_not_run` quer dizer que o programa do
+  comando não foi encontrado. Se for o `cargo`, é a máquina: **pára aqui e não gastes mais chamadas.** Se for um
+  programa que o revisor inventou ou que não está instalado, é uma resposta do revisor e fica nos dados.
 - **Quanto tempo levou?** A coluna `s` é a célula inteira. Multiplica por 15 para saberes quanto dura o resto.
 - **As duas chamadas ficaram registadas?** `calls` tem de ser 2.
 
@@ -121,7 +126,9 @@ to fix` ou numa lista do que há para ler. Cada linha dessa lista, e o que fazer
 |---|---|---|
 | `N calls, expected ...` | Uma chamada não ficou registada como evento `review` | Defeito do corredor. Corrigir antes de congelar |
 | `B1 wrote no command` | O revisor não respeitou o esquema de B1 | Ler a resposta; se for sistemático, o texto do pedido muda, com a razão escrita |
-| `SUSPECT but the review event holds no command` | O orq em uso é anterior a `4f22f43` | Voltar ao passo 0 |
+| `SUSPECT but the review event holds no command` | O orq em uso é anterior a `f6aecc7` | Voltar ao passo 0 |
+| `on <árvore> the command could not run (program ...)` | O programa do comando não existe no sandbox | Se for o `cargo` ou outro do toolchain, é a máquina: parar. Se for um programa que o revisor escolheu, fica nos dados e não confirma nada |
+| `N of M trees could not run` (mais de um quinto) | A máquina, como na errata da F6 | Parar. Ver o `PATH` de quem lançou o corredor |
 | `orq said X, the study's own runs say ...` | A sonda deu um resultado quando o orq a correu e outro quando o estudo a correu | Ler com `--tails`. Um caso é instabilidade do comando; vários são um defeito do corredor das três árvores |
 | `difference shown is ... but class is ...` | A classificação de C não foi pedida quando devia, ou foi pedida sem diferença | Defeito do corredor |
 | `the base tree failed and its output mentions ...` | Suspeita de ambiente | Ler a saída. Um teste que falha na base por o requisito não estar cumprido é o esperado; `toolchain` na mensagem não é |

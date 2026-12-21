@@ -26,15 +26,16 @@ HERE = Path(__file__).resolve().parent
 BENCH = HERE.parent
 DATA = BENCH / "data"
 F5 = BENCH.parent / "2026-12-e2e"
-# The orq this study must run with, not whatever is checked out: before it, the review event did not hold the
-# command the reviewer wrote, and arm A would have nothing to run on the three trees (F6, amendment 5).
-ORQ_REQUIRED = "4f22f43 or later (review events hold the probe command)"
+# The orq this study must run with, not whatever is checked out: before it, a command whose program was not
+# found counted as a failure, which is how F6 came to count 62 probes that never started (its erratum).
+ORQ_REQUIRED = "f6aecc7 or later (a command that could not run is not evidence)"
 
 PROTOCOL = "CRITERIA.pt.md"
 FREEZE_SECTION = "\n## 13. Congelamento"
 FILES = ["code/trees.py", "code/prompts.py", "code/run_probe_order.py", "code/analyze.py",
          "code/check_analyze.py", "code/freeze.py",
          "../2026-12-police/data/corpus.jsonl", "../2026-12-police/data/verdicts.jsonl",
+         "../2026-12-police/data/probe_rerun.jsonl",
          "../2026-12-e2e/code/common.py", "../2026-12-e2e/code/analyze.py",
          "../2026-12-e2e/data/tasks.json"]
 
