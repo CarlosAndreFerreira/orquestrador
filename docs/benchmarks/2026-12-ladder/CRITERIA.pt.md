@@ -215,12 +215,17 @@ agentes (`/v1/chat/completions`) não é detetado durante a corrida, só antes d
 
 ### O orq em teste muda
 
-O `LADDER_ORQ` passa a `~/AI_PROJECTS/orquestrador-ladder2`, no `main` depois do PR 31 (`a1e46df`). Além do sandbox, traz tudo o
+O `LADDER_ORQ` passa a `~/AI_PROJECTS/orquestrador-ladder2`, no ramo `acceptance-fresh-build` (`c53ce57`: o `main` depois do PR 31, mais a correção abaixo). Além do sandbox, traz tudo o
 que entrou no orq desde o `772ac57` (um comando que não pôde correr já não conta como prova, um alvo de teste do cargo que
 não existe também não, e o Claude instalado na HOME). Com a rede fechada, o `agy` deixa de ser o advisor de reserva e de rever código, porque a pesquisa dele corre na
 Google. Continua a ler os testes escondidos, o que não chega ao executor. As revisões passam para o Claude, e um patch
 escrito pelo Sonnet fica sem revisor de outra família; o juiz avalia-o na mesma. **Os tokens do Claude no L sobem um
 pouco por isso** e a contagem separa-os por tipo de chamada.
+
+Essa correção: os controlos desta emenda mostraram que a aceitação do orq recusava a correção de referência em 6 tarefas
+do ruff. O caminho da pasta temporária fica compilado nos testes, e com uma pasta de compilação própria
+(`acceptance_rw`) o teste da vez seguinte procurava uma pasta que já não existia. No F5 não houve efeito: nas 38
+corridas do braço A1, o resultado do orq é igual ao do juiz.
 
 ### O que não muda
 
