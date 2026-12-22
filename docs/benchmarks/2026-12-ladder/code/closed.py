@@ -226,12 +226,30 @@ def preflight(tid: str, wt: Path, tgt: Path) -> None:
     t = common.tasks()[tid]
     configure(t, tgt)
     try_doors(tid, wt, sandbox.Gate(model=f5.PROXY), (now["judge"],))
-    names = {n.split("::")[-1].split(" ")[0] for n in common.as_list(t["FAIL_TO_PASS"])}
-    base = common.base_repo(tid)
-    for n in names:
-        new = len(n) > 6 and subprocess.run(["git", "-C", str(base), "grep", "-qF", n, "f5/base"]).returncode == 1
-        if new and subprocess.run(["grep", "-rqF", "--binary-files=text", n, str(tgt)]).returncode == 0:
-            raise SystemExit(f"LEAK {tid}: the agents' build directory holds the hidden test {n}")
+    if held := compiled(new_tests(t), tgt):
+        raise SystemExit(f"LEAK {tid}: the agents' build directory holds the hidden tests {held}")
+
+
+def compiled(names: list[str], tgt: Path) -> list[str]:
+    """The names that are a function in a binary of tgt. A Rust symbol has the length before the name, so
+    `10empty_read` is not found in `file_empty_read`."""
+    return [n for n in names if subprocess.run(
+        ["grep", "-rqF", "--binary-files=text", f"{len(n)}{n}", str(tgt)]).returncode == 0]
+
+
+def new_tests(t: dict) -> list[str]:
+    """The hidden tests the base does not have. A name that is not in the base's text can still be the base's own: the
+    macro `test_case` writes it (ruff). When neither patch adds a Rust test, every test is the base's, and what is
+    hidden is its fixture and its expected output."""
+    tests_rs = "".join(x for x in re.split(r"(?m)^(?=diff --git )", t["test_patch"]) if re.match(r".*\.rs$", x, re.M))
+    if not re.search(r"(?m)^\+(?!\+\+)", tests_rs) and not re.search(r"(?m)^\+.*(#\[.*test|test_case)", t["patch"]):
+        return []
+    base, out = str(common.base_repo(t["instance_id"])), []
+    for full in common.as_list(t["FAIL_TO_PASS"]):
+        n = full.split(" ")[0].split("::")[-1]
+        if subprocess.run(["git", "-C", base, "grep", "-qwF", n, "f5/base"]).returncode == 1:
+            out.append(n)
+    return out
 
 
 def scan(arm: str, tid: str, row: dict) -> dict:
