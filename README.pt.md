@@ -200,7 +200,7 @@ O `doctor` verifica as ferramentas, os modelos configurados no Ollama, o sandbox
 
    As verificações correm sem rede. Se os testes escondidos precisarem dela (por exemplo, ligam a um servidor
    público), acrescenta `"network": true` ao `acceptance` da tarefa. Só a verificação de aceitação tem rede; o
-   executor e o gate nunca têm.
+   gate nunca tem. O executor tem, a menos que `sandbox.network = "model"` (ver [Segurança](#segurança)).
 
    Em `files`, indica onde está o trabalho num ficheiro longo: `"crates/app/src/lib.rs::build_menu"` (uma
    função) ou `"crates/app/src/lib.rs:1200-1260"` (linhas). O `orq run` avisa quando uma tarefa indica um
@@ -279,7 +279,11 @@ execução é um processo independente, por isso continua quando a sessão do Cl
 ## Segurança
 
 - **Sandbox (bubblewrap)** para os agentes, as verificações e as sondas:
-  - o sistema fica só de leitura, e a HOME e o /tmp ficam vazios;
+  - o sistema fica só de leitura, e a HOME, o /tmp e o /run ficam vazios. No /run estão o barramento da sessão e o
+    socket do Docker, que arrancam programas fora de qualquer sandbox (`systemd-run --user`), com ou sem rede. Se
+    uma verificação precisar de um socket de lá, como o de uma base de dados, indica-o em `sandbox.rw`;
+  - o `agy` guarda o login no porta-chaves do ambiente gráfico, por isso recebe o barramento da sessão através do
+    `xdg-dbus-proxy`, só com o serviço do porta-chaves visível. Se esse programa faltar, o `orq doctor` avisa;
   - só se veem o worktree e a configuração da própria ferramenta;
   - as verificações e as sondas correm **sem rede**.
   - O agente não consegue ler outros projetos, o `~/.ssh` nem os testes escondidos (testado em
@@ -304,8 +308,24 @@ execução é um processo independente, por isso continua quando a sessão do Cl
 - **Nada chega aos teus branches** sem ti: o orq só faz commits em branches `orq/...`.
 - **Sem dependências** além da biblioteca padrão do Python, por isso não há superfície de cadeia de
   fornecimento.
-- **Limite:** o sandbox protege os ficheiros. Não é uma firewall de rede, porque os agentes precisam do
-  Ollama e das APIs da cloud.
+- **A rede dos agentes** é uma escolha, `sandbox.network`:
+  - `"open"` (por omissão): a rede da máquina. As tarefas reais podem precisar de uma dependência, de um documento ou
+    de uma API. Neste modo, o sandbox protege os ficheiros e não é uma firewall: um agente chega à internet e às
+    portas desta máquina.
+  - `"model"`: só o modelo do próprio agente. O sandbox não tem rede nenhuma, e um pequeno intermediário fora dele
+    (`orq/netgate.py`) deixa passar duas coisas: os caminhos de inferência do servidor de modelos local, e HTTPS para
+    os nomes exatos da API do Claude ou do agy. Cada pedido recusado fica registado. O Claude perde as ferramentas de
+    web, que correm na Anthropic. O agy não pode perder as dele, por isso não aconselha, não revê código e não o
+    escreve; pode ler os testes escondidos, porque o que diz sobre eles não chega ao executor.
+
+  **Usa `"model"` em qualquer benchmark com repositórios públicos.** Na F5, os agentes viram a correção oficial em 39
+  das 190 corridas
+  ([errata](docs/benchmarks/2026-12-e2e/README.md#erratum-2026-12-21-the-agents-could-fetch-the-fix)). Sozinho não
+  chega: as versões posteriores numa cache de pacotes também têm a correção (`sandbox.mask`), tal como os commits
+  posteriores que fiquem no clone.
+- **Limite:** uma pasta de compilação em `sandbox.rw` é partilhada pelo executor e pelas verificações. Depois de um
+  teste escondido ser compilado lá, um executor podia ler o binário do teste. Quando isso importar, faz o comando de
+  aceitação compilar noutro sítio.
 - **Limite:** com `sandbox.enabled = false`, um servidor OpenCode privado não morre quando o worker morre
   (é o `--die-with-parent` do bwrap que os liga). Se um worker falhar nesse modo, corre `orq abort <run>`: também marca como `aborted` as tarefas da run que não terminaram.
 - **Ferramentas de compilação:** acrescenta em `[sandbox]` o que as verificações precisam. Por exemplo,

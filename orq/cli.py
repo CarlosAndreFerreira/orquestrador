@@ -274,6 +274,8 @@ def doctor(cfg: dict, plan_path: str | None = None, repo: str = ".") -> dict:
     for tool in ("git", harness, "bwrap", "claude"):
         checks[tool] = shutil.which(tool) is not None
     checks["agy"] = Path(os.environ.get("ORQ_AGY", Path.home() / ".gemini/bin/agy")).exists()
+    if checks["agy"] and os.environ.get("DBUS_SESSION_BUS_ADDRESS") and not shutil.which("xdg-dbus-proxy"):
+        checks["agy"] = "xdg-dbus-proxy is not installed: in the sandbox agy cannot read its login from the keyring"
     try:
         tags = {m["name"] for m in Ollama()._req("/api/tags")["models"]}
         for role in ("primary", "backup", "backup2"):

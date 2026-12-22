@@ -113,7 +113,14 @@ DEFAULTS: dict = {
     # ro/rw: extra paths visible in the sandbox (toolchains, a shared build cache). env: extra variables.
     # pass_env: names of variables of orq's own environment that checks and probes may see. They start from an
     # empty environment (PATH, the locale and a few others aside), so nothing exported for an agent reaches them.
-    "sandbox": {"enabled": True, "ro": [], "rw": [], "env": {}, "pass_env": []},
+    # mask: files and directories to hide inside what ro/rw show, from agents and checks. For a benchmark: later
+    # releases of the project under test in ~/.cargo/registry, which hold the fix.
+    # network: what the AGENTS reach (checks and probes have no network in either mode).
+    #   "open"   the machine's network. Real tasks may need a dependency, a document or an API.
+    #   "model"  only the agent's model: Ollama's inference paths, or the API of the cloud CLI. For benchmarks on
+    #            public repositories, where the agent could download the fix (F5's erratum, 2026-12-21).
+    "sandbox": {"enabled": True, "ro": [], "rw": [], "env": {}, "pass_env": [], "network": "open",
+                "mask": []},
     # Which AQP skill the prompt asks for at each stage (skills are installed in the repo or user profile).
     "skills": {"execute": "tdd-loop"},
     "paths": {"state": "~/.local/state/orq"},
@@ -176,6 +183,19 @@ def validate(cfg: dict) -> None:
     pass_env = cfg["sandbox"].get("pass_env", [])
     if not isinstance(pass_env, list) or not all(isinstance(n, str) and n for n in pass_env):
         raise ValueError("sandbox.pass_env must be a list of variable names")
+    mask = cfg["sandbox"].get("mask", [])
+    if not isinstance(mask, list) or not all(isinstance(p, str) and p.startswith(("/", "~/")) for p in mask):
+        raise ValueError("sandbox.mask must be a list of absolute paths")
+    net = cfg["sandbox"].get("network", "open")
+    if net not in ("open", "model"):
+        raise ValueError(f'sandbox.network must be "open" or "model": {net!r}')
+    if net == "model" and not cfg["sandbox"]["enabled"]:
+        raise ValueError('sandbox.network = "model" needs the sandbox (sandbox.enabled = true)')
+    if net == "model" and cfg["executor"].get("harness", "pi") != "pi":
+        raise ValueError('sandbox.network = "model" works only with executor.harness = "pi": orq drives OpenCode '
+                         "through a port that a closed sandbox does not have")
+    if net == "model" and any(s.get("agent") == "agy" for s in cfg["ladder"]):
+        raise ValueError('sandbox.network = "model" does not allow agy in the ladder: its web search runs at Google')
     if cfg["parallel"]["tasks"] > 1 and not cfg["sandbox"]["enabled"]:
         raise ValueError("parallel.tasks > 1 needs the sandbox: build lanes are set through it")
 

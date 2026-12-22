@@ -679,7 +679,7 @@ class OpenCodeIsolationTest(unittest.TestCase):
 
         captured = []
         orig_wrap = opencode.sandbox.wrap
-        opencode.sandbox.wrap = lambda cmd, rw=(), ro=(), no_network=False: captured.append((cmd, rw, ro)) or cmd
+        opencode.sandbox.wrap = lambda cmd, rw=(), ro=(), no_network=False, **kw: captured.append((cmd, rw, ro)) or cmd
         orig_popen = opencode.subprocess.Popen
         class FakeProc:
             pid = 1
@@ -752,7 +752,8 @@ class PiAdapterTest(unittest.TestCase):
         orig_wrap = pi.sandbox.wrap
         orig_run = stream.run_supervised
         orig_ro = pi.pi_ro_paths
-        pi.sandbox.wrap = lambda cmd, rw=(), ro=(), no_network=False: captured.update(wrap_rw=rw, wrap_ro=ro) or cmd
+        pi.sandbox.wrap = lambda cmd, rw=(), ro=(), no_network=False, **kw: captured.update(
+            wrap_rw=rw, wrap_ro=ro) or cmd
         pi.pi_ro_paths = lambda: (Path("/opt/pi-prefix"),)
 
         def fake_supervised(cmd, cwd, ws, log, timeout, detector=None, stall_s=600, env=None, **_kw):

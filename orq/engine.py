@@ -476,6 +476,9 @@ class Engine:
         for agent, model, effort in tries:
             if agent in self.down:
                 continue
+            if policy.searches_the_web(self.cfg, agent):
+                self.state.event("advisor", run_id, task.id, agent, model, outcome="skipped:network")
+                continue
             if not policy.within_budget(self.cfg, agent, self.state.calls_today(agent)):
                 self.state.event("advisor", run_id, task.id, agent, model, outcome="skipped:budget")
                 continue
@@ -511,6 +514,10 @@ class Engine:
         for who in policy.reviewers(self.cfg, author):
             if who in self.down:
                 notes.append(f"{who} skipped: unavailable earlier in this run ({self.down[who]})")
+                continue
+            # The reasons of a review go back to the executor. A reading of the hidden tests does not.
+            if kind == "review" and policy.searches_the_web(self.cfg, who):
+                notes.append(f'{who} skipped: it can search the web, and sandbox.network is "model"')
                 continue
             if not policy.within_budget(self.cfg, who, self.state.calls_today(who)):
                 notes.append(f"{who} skipped: daily budget used")

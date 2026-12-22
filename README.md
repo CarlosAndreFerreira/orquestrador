@@ -190,8 +190,8 @@ bin/orq doctor
    ```
 
    Checks run with no network. If the hidden tests need it (for example, they connect to a public host), add
-   `"network": true` to the task's `acceptance`. Only the acceptance check gets the network; the executor and
-   the gate never do.
+   `"network": true` to the task's `acceptance`. Only the acceptance check gets the network; the gate
+   never does. The executor has it unless `sandbox.network = "model"` (see [Security](#security)).
 
    In `files`, point at where the work is in a long file: `"crates/app/src/lib.rs::build_menu"` (a function)
    or `"crates/app/src/lib.rs:1200-1260"` (lines). `orq run` warns when a task names a file longer than
@@ -268,7 +268,11 @@ detached process, so it continues when the Claude session ends.
 ## Security
 
 - **Sandbox (bubblewrap)** for agents, checks and probes:
-  - the system is read-only, and HOME and /tmp are empty;
+  - the system is read-only, and HOME, /tmp and /run are empty. /run holds the session bus and the Docker socket,
+    which start programs outside any sandbox (`systemd-run --user`), network or not. If a check needs a socket
+    there, such as a database's, name it in `sandbox.rw`;
+  - `agy` keeps its login in the desktop keyring, so it gets the session bus through `xdg-dbus-proxy`, with only
+    the keyring service visible. Without that program installed, `orq doctor` says so;
   - only the worktree and the tool's own configuration are visible;
   - checks and probes run **without network** and with an **empty environment**: only `PATH`, the locale, a few
     harmless names, `sandbox.env` and the names in `sandbox.pass_env`. A key exported in the shell that started
@@ -293,11 +297,25 @@ detached process, so it continues when the Claude session ends.
   (checked 2026-12-03).
 - **Nothing reaches your branches** without you: orq commits only to `orq/...` branches.
 - **No dependencies** outside the Python standard library, so there is no supply-chain surface.
-- **Limit:** the sandbox protects files. It is not a network firewall, because the agents need Ollama and
-  the cloud APIs.
+- **The network of the agents** is a choice, `sandbox.network`:
+  - `"open"` (default): the machine's network. Real tasks may need a dependency, a document or an API. In this mode
+    the sandbox protects files and is not a firewall: an agent reaches the internet and this machine's ports.
+  - `"model"`: only the agent's own model. The sandbox has no network at all, and a small relay outside it
+    (`orq/netgate.py`) passes on two things: the inference paths of the local model server, and HTTPS to the exact
+    host names of Claude's or agy's API. Each refused request is logged. Claude loses its web tools, which run at
+    Anthropic. agy cannot lose its own, so it gives no advice, reviews no code and writes none; it can still read
+    the hidden tests, because what it says about them does not reach the executor.
+
+  **Use `"model"` for any benchmark on public repositories.** In F5 the agents saw the maintainers' fix in 39 of 190
+  runs ([erratum](docs/benchmarks/2026-12-e2e/README.md#erratum-2026-12-21-the-agents-could-fetch-the-fix)). It
+  is not enough by itself: later releases in a package cache hold the fix too (`sandbox.mask`), as do later
+  commits left in the clone.
+- **Limit:** a build directory in `sandbox.rw` is shared by the executor and the checks. After a hidden test is
+  compiled there, an executor could read the test's binary. Have the acceptance command build somewhere else when
+  that matters.
 - **Limit:** agents keep the environment orq was started with, because their CLIs read provider settings from
   it. A key exported there (for example `OPENROUTER_API_KEY`) is visible to the commands an agent runs, and the
-  agent has the network. Prefer the key file, which the sandbox hides.
+  agent has the network unless `sandbox.network = "model"`. Prefer the key file, which the sandbox hides.
 - **Limit:** with `sandbox.enabled = false`, a private OpenCode server does not die when its worker dies
   (bwrap's `--die-with-parent` is what ties them). If a worker crashes there, run `orq abort <run>`: it also marks the run's unfinished tasks as `aborted`.
 - **Toolchains:** add what the checks need under `[sandbox]`, for example for Rust:

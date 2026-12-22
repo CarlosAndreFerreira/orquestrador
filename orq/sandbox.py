@@ -1,7 +1,14 @@
-"""bubblewrap wrapper. Agents see the system read-only, an empty HOME and /tmp, and only the paths we bind.
+"""bubblewrap wrapper. Agents see the system read-only, an empty HOME, /tmp and /run, and only the paths we bind.
 
-The network stays: Ollama is on 127.0.0.1 and cloud CLIs need their APIs. This is a containment layer for
-files (other projects, ~/.ssh, hidden acceptance tests), not a network firewall.
+/run is empty because its sockets are doors out of the sandbox, with or without a network: through the session bus
+(/run/user/<uid>/bus) `systemd-run --user` starts any command outside it, and /run/docker.sock is root for a member
+of the docker group (found on 2026-12-21). What name resolution needs is bound back when there is a network. agy
+keeps its login in the desktop keyring, so it gets a filtered bus with that one service (see netgate.py).
+
+Network of the agents (`sandbox.network`): "open" keeps the machine's network, because real tasks may need it: a
+dependency, a document, an API. "model" leaves only the model's endpoint. Use it for benchmarks on public
+repositories, where an agent with a network can download the fix it is asked to write. Checks and probes never have
+a network, unless a task's acceptance asks for it.
 
 Processes: every sandbox has its own PID and IPC namespaces, so /proc shows only its own processes and a command
 cannot read another process's environment or signal it.
@@ -15,13 +22,19 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 import threading
+import urllib.parse
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+
+from orq import netgate
 
 # Set once from the config by the engine/CLI: toolchains the agents and checks need (e.g. ~/.cargo, ~/.rustup
 # read-only, a shared build cache read-write) and environment variables (e.g. CARGO_NET_OFFLINE=true).
-EXTRA = {"ro": (), "rw": (), "env": {}, "pass_env": ()}
+EXTRA = {"ro": (), "rw": (), "env": {}, "pass_env": (), "network": "open", "mask": ()}
+NETWORKS = ("open", "model")
 # What a check needs to find its tools and print text. Nothing here is a credential.
 CLEAN_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME", "SHELL")
 # Set once per run by the engine: the plan's hidden acceptance directories. HOME and /tmp are already empty in the
@@ -29,6 +42,25 @@ CLEAN_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAM
 _HIDDEN: tuple[Path, ...] = ()
 # Per thread: the build lane of the task this thread runs (parallel tasks), on top of EXTRA.
 _LANE = threading.local()
+
+
+@dataclass(frozen=True)
+class Gate:
+    """What one agent may reach. With `model` or `hosts` the sandbox has no network, only these relays."""
+    model: str = ""                  # base URL of the local model server; the agent uses the same port as always
+    hosts: tuple[str, ...] = ()      # exact names of an API the agent's CLI reaches through HTTPS_PROXY
+    bus: tuple[str, ...] = ()        # services of the desktop session bus
+
+    @property
+    def closed(self) -> bool:
+        return bool(self.model or self.hosts)
+
+
+def agent_gate(model: str = "", hosts: tuple[str, ...] = (), bus: tuple[str, ...] = ()) -> Gate:
+    """The Gate of an agent, by `sandbox.network`. Callers say what the agent needs; only "model" enforces it."""
+    if EXTRA["network"] == "model":
+        return Gate(model, tuple(hosts), tuple(bus))
+    return Gate(bus=tuple(bus))
 
 
 @contextmanager
@@ -48,6 +80,8 @@ def configure(cfg_sandbox: dict) -> None:
     EXTRA["env"] = {k: str(Path(v).expanduser()) if str(v).startswith("~") else str(v)
                     for k, v in (cfg_sandbox.get("env") or {}).items()}
     EXTRA["pass_env"] = tuple(str(n) for n in cfg_sandbox.get("pass_env") or ())
+    EXTRA["network"] = cfg_sandbox.get("network", "open")
+    EXTRA["mask"] = tuple(Path(p).expanduser() for p in cfg_sandbox.get("mask") or ())
 
 
 def hide(paths) -> None:
@@ -57,7 +91,7 @@ def hide(paths) -> None:
 
 
 def _already_empty(p: Path, home: Path) -> bool:
-    return any(p == base or base in p.parents for base in (home.resolve(), Path("/tmp").resolve()))
+    return any(p == base or base in p.parents for base in (home.resolve(), Path("/tmp").resolve(), Path("/run")))
 
 
 def program(name: str) -> tuple[str, tuple[Path, ...]]:
@@ -80,15 +114,48 @@ def available() -> bool:
     return shutil.which("bwrap") is not None
 
 
+def _name_resolution() -> list[str]:
+    """/run is empty: bind back the resolv.conf a manager keeps there and the socket of systemd-resolved."""
+    args, conf = [], Path("/etc/resolv.conf").resolve()
+    if Path("/run") in conf.parents and conf.is_file():
+        args += ["--ro-bind", str(conf), str(conf)]
+    if Path("/run/systemd/resolve").is_dir():
+        args += ["--ro-bind", "/run/systemd/resolve", "/run/systemd/resolve"]
+    return args
+
+
+def _python() -> tuple[str, list[str]]:
+    """The Python that runs the relay inside, and its bind when it is installed in the home directory."""
+    exe, prefix = Path(sys.executable).resolve(), Path(sys.base_prefix).resolve()
+    return str(exe), ["--ro-bind", str(prefix), str(prefix)] if _already_empty(exe, Path.home()) else []
+
+
+def _through(gate: Gate, args: list[str], cmd: list[str]) -> list[str]:
+    """The bwrap command `args` with `cmd` in it, and the relays of `gate` around both."""
+    py, bind = _python()
+    here = str(Path(netgate.__file__).resolve())
+    outer = [sys.executable, "-I", here, "outer"]
+    if not gate.closed:
+        return [*outer, *(x for n in gate.bus for x in ("--bus", n)), "--", *args, "--", *cmd]
+    script, listen = f"{netgate.INSIDE}-netgate.py", []
+    if gate.model:
+        outer += ["--model", gate.model]
+        listen += ["--listen", f"{urllib.parse.urlsplit(gate.model).port or 80}=model"]
+    if gate.hosts:
+        listen += ["--listen", f"{netgate.WEB_PORT}=web"]
+    outer += [x for h in gate.hosts for x in ("--host", h)] + [x for n in gate.bus for x in ("--bus", n)]
+    return [*outer, "--", *args, *bind, "--ro-bind", here, script, "--",
+            py, "-I", script, "inner", *listen, "--", *cmd]
+
+
 def wrap(cmd: list[str], rw: tuple = (), ro: tuple = (), no_network: bool = False,
-         clean_env: bool = False) -> list[str]:
+         clean_env: bool = False, gate: Gate = Gate()) -> list[str]:
     if not available():
         raise RuntimeError("bubblewrap (bwrap) is required for sandboxed agents; install it or set sandbox=false")
     home = Path.home()
     args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid", "--unshare-ipc", "--proc", "/proc",
-            "--tmpfs", str(home), "--tmpfs", "/tmp", "--die-with-parent", "--new-session"]
-    if no_network:
-        args.append("--unshare-net")
+            "--tmpfs", str(home), "--tmpfs", "/tmp", "--tmpfs", "/run", "--die-with-parent", "--new-session"]
+    args += ["--unshare-net"] if no_network or gate.closed else _name_resolution()
     # Before the binds below: a path bound on purpose (the worktree, a copy with the tests) stays visible.
     for p in _HIDDEN:
         if p.is_dir() and not _already_empty(p, home):
@@ -110,6 +177,19 @@ def wrap(cmd: list[str], rw: tuple = (), ro: tuple = (), no_network: bool = Fals
                 continue
             p.mkdir(parents=True, exist_ok=True)
         args += ["--bind", str(p), str(p)]
+    for p in EXTRA["mask"]:           # after the binds: hides a part of what they show
+        if p.exists():
+            args += ["--tmpfs", str(p)] if p.is_dir() else ["--ro-bind", "/dev/null", str(p)]
     for k, v in (EXTRA["env"] | lane_env).items():
         args += ["--setenv", k, v]
-    return args + ["--setenv", "HOME", str(home), "--"] + list(cmd)
+    args += ["--setenv", "HOME", str(home)]
+    if not (gate.closed or gate.bus):
+        return args + ["--", *cmd]
+    args += ["--ro-bind", netgate.GATE, netgate.INSIDE]
+    if gate.bus:
+        args += ["--setenv", "DBUS_SESSION_BUS_ADDRESS", f"unix:path={netgate.INSIDE}/bus"]
+    if gate.hosts:
+        proxy = f"http://127.0.0.1:{netgate.WEB_PORT}"
+        for k, v in (("HTTPS_PROXY", proxy), ("https_proxy", proxy), ("NO_PROXY", "127.0.0.1")):
+            args += ["--setenv", k, v]
+    return _through(gate, args, list(cmd))

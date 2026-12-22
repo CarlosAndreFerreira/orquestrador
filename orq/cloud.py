@@ -107,8 +107,20 @@ def claude_starts(sandboxed: bool = True) -> bool | str:
     return f"does not start{where} ({r.status}): {r.output.strip()[-300:]}"
 
 
-def _wrap(cmd: list[str], rw: tuple, ro: tuple, sandboxed: bool) -> list[str]:
-    return sandbox.wrap(cmd, rw=rw, ro=ro) if sandboxed else cmd
+# What each CLI reaches with sandbox.network = "model": its API and its login, found by reading what the relay refused
+# (2026-12-22). The rest (telemetry, updates, MCP servers, avatars) fails and does no harm.
+CLAUDE_HOSTS = ("api.anthropic.com", "platform.claude.com")
+AGY_HOSTS = ("daily-cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com")
+AGY_BUS = ("org.freedesktop.secrets",)       # agy keeps its login in the desktop keyring
+
+
+def _no_web_tools() -> list[str]:
+    """WebSearch runs on Anthropic's side, so the relay cannot see it: with a closed network, take it away."""
+    return ["--disallowedTools", "WebSearch", "WebFetch"] if sandbox.EXTRA["network"] == "model" else []
+
+
+def _wrap(cmd: list[str], rw: tuple, ro: tuple, sandboxed: bool, hosts: tuple = (), bus: tuple = ()) -> list[str]:
+    return sandbox.wrap(cmd, rw=rw, ro=ro, gate=sandbox.agent_gate(hosts=hosts, bus=bus)) if sandboxed else cmd
 
 
 def _parse(out: str, seconds: float) -> CloudResult:
@@ -162,9 +174,10 @@ def claude_json(prompt: str, schema: dict, model: str, cwd: Path, timeout: float
     # Advisors and reviewers get all context in the prompt, so they need no customization. --safe-mode skips
     # CLAUDE.md, skills, plugins and hooks: project hooks otherwise run even in -p (checked 2026-12-03), and this
     # process can write to ~/.claude.
-    cmd += ["--safe-mode"]
+    cmd += ["--safe-mode", *_no_web_tools()]
     home = Path.home()
-    r = proc.run(_wrap(cmd, rw=(home / ".claude", home / ".claude.json"), ro=(cwd, *claude_ro), sandboxed=sandboxed),
+    r = proc.run(_wrap(cmd, rw=(home / ".claude", home / ".claude.json"), ro=(cwd, *claude_ro), sandboxed=sandboxed,
+                       hosts=CLAUDE_HOSTS),
                  cwd=cwd, timeout=timeout, env=_claude_env())
     if r.status == "timeout":
         return CloudResult(False, None, "", r.seconds, error="timeout")
@@ -197,10 +210,12 @@ def claude_execute(prompt: str, model: str, worktree: Path, timeout: float = 120
     """Claude as an executor: may edit the worktree and run commands, inside the sandbox only."""
     claude, claude_ro = _claude(sandboxed)
     cmd = [claude, "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose", *NO_MCP,
-           "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep"]
+           "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep",
+           *_no_web_tools()]
     home = Path.home()
     return _supervised("claude", _wrap(cmd, rw=(worktree, home / ".claude", home / ".claude.json"), ro=claude_ro,
-                                       sandboxed=sandboxed), worktree, timeout, supervisor, env=_claude_env())
+                                       sandboxed=sandboxed, hosts=CLAUDE_HOSTS), worktree, timeout, supervisor,
+                       env=_claude_env())
 
 
 def agy_json(prompt: str, schema: dict, cwd: Path, timeout: float = 900, sandboxed: bool = True,
@@ -210,7 +225,7 @@ def agy_json(prompt: str, schema: dict, cwd: Path, timeout: float = 900, sandbox
     cmd += ["--model", model] if model else []
     cmd += ["--effort", effort] if effort else []
     home = Path.home()
-    r = proc.run(_wrap(cmd, rw=(home / ".gemini",), ro=(cwd,), sandboxed=sandboxed),
+    r = proc.run(_wrap(cmd, rw=(home / ".gemini",), ro=(cwd,), sandboxed=sandboxed, hosts=AGY_HOSTS, bus=AGY_BUS),
                  cwd=cwd, timeout=timeout)
     if r.status == "timeout":
         return CloudResult(False, None, "", r.seconds, error="timeout")
@@ -222,8 +237,8 @@ def agy_execute(prompt: str, worktree: Path, timeout: float = 1200, sandboxed: b
     cmd = [AGY, "-p", prompt, "--mode", "accept-edits", "--output-format", "stream-json"]
     cmd += ["--model", model] if model else []
     home = Path.home()
-    return _supervised("agy", _wrap(cmd, rw=(worktree, home / ".gemini"), ro=(), sandboxed=sandboxed), worktree,
-                       timeout, supervisor)
+    return _supervised("agy", _wrap(cmd, rw=(worktree, home / ".gemini"), ro=(), sandboxed=sandboxed, hosts=AGY_HOSTS,
+                                    bus=AGY_BUS), worktree, timeout, supervisor)
 
 
 OPENROUTER = "https://openrouter.ai/api/v1"

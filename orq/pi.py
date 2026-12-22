@@ -133,7 +133,7 @@ def run_round(
         "--provider", "ollama", "--model", model, prompt,
     ]
     if sandboxed:
-        cmd = sandbox.wrap(cmd, rw=(cwd, cfg_dir), ro=pi_ro_paths())
+        cmd = sandbox.wrap(cmd, rw=(cwd, cfg_dir), ro=pi_ro_paths(), gate=sandbox.agent_gate(model=ollama_url))
     log_path = cwd.parent / f"{cwd.name}.{title}.ndjson"
     sr = stream.run_supervised(
         cmd, cwd, cwd, log_path, timeout, detector=detector, stall_s=stall_s,
