@@ -237,8 +237,8 @@ look for help on the tasks they find hard. The second is a worst case. Neither r
 
 **Also found.** Each run's repository had one branch and no later commits in its history, but `git clone` from a local
 path copies every object. The fix was in the object store, readable by its hash without a network. No run searched for
-such objects. The warm build folders were a third way: the controls had compiled the hidden tests there, and the
-judge and the acceptance check compiled them again. No run read those binaries.
+such objects. The warm build folders were a third way: the controls had compiled the hidden tests and the reference
+fix there, and the judge and the acceptance check compiled the tests again. No run read those binaries.
 
 **What a clean run needs:** the network limited to the model's endpoint, a clone made with `--no-local`, a cargo
 registry without later releases of the project under test, and this scan after every run.
