@@ -21,6 +21,7 @@ import json
 import multiprocessing
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -236,7 +237,9 @@ def preflight(tid: str, wt: Path, tgt: Path) -> None:
 def scan(arm: str, tid: str, row: dict) -> dict:
     """What the agents' logs of this run show. `saw` not empty: read the log by hand before the run counts."""
     if arm == "L":
-        files = sorted(map(str, (f5.ORQ_STATE / "runs" / str(row["orq_run"]) / "worktrees").glob("*.ndjson")))
+        run = f5.ORQ_STATE / "runs" / str(row["orq_run"])        # the executors, then the advisor and the reviewers
+        files = [*sorted(map(str, (run / "worktrees").glob("*.ndjson"))),
+                 *sorted(map(str, (run / "transcripts").glob("*.claude-*/**/*.jsonl")))]
     else:
         files = sorted(map(str, (common.WORK / "runs" / row["tag"]).glob("round*/harness.log")))
     if not files:
@@ -257,12 +260,11 @@ def build_clean(tid: str) -> str:
     with tempfile.TemporaryDirectory(prefix="f8-prep-", dir=common.WORK) as d:
         wt = Path(d) / "ws"
         clone_task(tid, wt)
-        tests = [x.replace("cargo test", "cargo test --no-run") for x in t["eval_script"].splitlines() if "cargo" in x]
         env = common.env_for(t, tgt) | {"CARGO_BUILD_JOBS": str((os.cpu_count() or 8) // JOBS)}
         cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/run", "--unshare-net",
                "--bind", str(wt), str(wt), "--bind", str(tgt), str(tgt), "--tmpfs", "/tmp", "--die-with-parent",
                *(x for k, v in env.items() for x in ("--setenv", k, v)),
-               "bash", "-c", " ; ".join([f"{f5.GATE} && echo GATE-OK", *tests])]
+               "bash", "-c", " ; ".join([f"{f5.GATE} && echo GATE-OK", *tests_of(t)])]
         r = subprocess.run(cmd, cwd=wt, capture_output=True, text=True)
         (CLEAN / f"{tid}.log").write_text(r.stdout + r.stderr)
         if "GATE-OK" not in r.stdout:
@@ -271,14 +273,34 @@ def build_clean(tid: str) -> str:
     return "built"
 
 
+def tests_of(t: dict) -> list[str]:
+    """The task's own cargo commands, building the tests without running them."""
+    return [x.replace("cargo test", "cargo test --no-run") for x in t["eval_script"].splitlines() if "cargo" in x]
+
+
+def agent_builds(t: dict, wt: Path, tgt: Path) -> bool:
+    """Can an agent still build, with its masks and no network, after it changes a file? The judge and the gate have
+    no masks, so they cannot tell: a cargo that fails only for the agent looks like a weak model."""
+    configure(t, tgt)
+    changed = "git ls-files '*.rs' | grep -E '(^|/)src/' | xargs touch"
+    cmd = " && ".join([changed, f5.GATE, *(f"bash -o pipefail -c {shlex.quote(x)}" for x in tests_of(t))])
+    r = subprocess.run(sandbox.wrap(["bash", "-c", cmd], rw=(wt,), gate=sandbox.Gate(model=f5.PROXY)), cwd=wt,
+                       capture_output=True, text=True)
+    (CLEAN / f"{t['instance_id']}.agent.log").write_text(r.stdout + r.stderr)
+    return r.returncode == 0
+
+
 def controls(tid: str) -> dict:
-    """Base fails, reference fix passes: by the judge, and by the acceptance check as L's orq runs it."""
+    """Base fails, reference fix passes: by the judge, and by the acceptance check as L's orq runs it. And the agent,
+    closed in, can build the base."""
     t, rdir = common.tasks()[tid], common.WORK / "runs" / f"cprep-{alias(tid)}"
     shutil.rmtree(rdir, ignore_errors=True)
     start(tid, rdir)
     tgt, wt = rdir / "target", rdir / "wt"
     copy_target(tid, tgt)                                    # runs the leak check
     out = {"task": tid, "preflight": "closed"}
+    clone_task(tid, wt)
+    out["agent_builds"] = agent_builds(t, wt, tgt)
     for name, patch in (("negative", None), ("positive", t["patch"])):
         clone_task(tid, wt)
         if patch:
@@ -288,8 +310,8 @@ def controls(tid: str) -> dict:
         sandbox.EXTRA["acceptance_rw"] = (now["judge"],)
         a = verify.acceptance(wt, rdir / "acc", cmd, timeout=common.JUDGE_TIMEOUT, network=tid in common.NET_TESTS)
         out[f"{name}_acceptance"] = a.ok
-    out["ok"] = (out["negative"], out["negative_acceptance"], out["positive"], out["positive_acceptance"]) == (
-        False, False, True, True)
+    out["ok"] = (out["agent_builds"] and out["positive"] and out["positive_acceptance"]
+                 and not out["negative"] and not out["negative_acceptance"])
     shutil.rmtree(rdir)
     return out
 

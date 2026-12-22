@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write data/FROZEN, or check it (the same scheme as F5 and F6).
 
-Frozen: CRITERIA.pt.md up to `## 10. Congelamento`, the runner, the F5 files it imports, and the git tree of
+Frozen: CRITERIA.pt.md (up to `## 10. Congelamento`, and the amendments after it, as two entries), the runner, the F5 files it imports, and the git tree of
 the orq under test (the tree, not the commit: a merge with another commit id but the same content still counts).
 Hashes are taken with CRLF turned into LF.
 
@@ -22,6 +22,7 @@ BENCH = HERE.parent
 FROZEN = BENCH / "data" / "FROZEN"
 LADDER_ORQ = Path(os.environ.get("LADDER_ORQ", Path.home() / "AI_PROJECTS/orquestrador-ladder2"))
 PROTOCOL = "CRITERIA.pt.md"
+AMENDMENTS = "CRITERIA.pt.md (amendments)"      # amendment 3 changes the protocol, so its text is frozen too
 FREEZE_SECTION = "\n## 10. Congelamento"
 FILES = ["code/run_ladder.py", "code/closed.py", "code/freeze.py", "../2026-12-e2e/code/upstream_access.py",
          "../2026-12-e2e/code/run_f5.py", "../2026-12-e2e/code/common.py",
@@ -44,7 +45,8 @@ def current() -> tuple[dict[str, str], str | None]:
     text = (BENCH / PROTOCOL).read_text(encoding="utf-8")
     if FREEZE_SECTION not in text:
         raise SystemExit(f"{PROTOCOL}: no section '{FREEZE_SECTION.strip()}'")
-    out = {PROTOCOL: sha(text.split(FREEZE_SECTION)[0].encode())}
+    protocol, amendments = text.split(FREEZE_SECTION, 1)
+    out = {PROTOCOL: sha(protocol.encode()), AMENDMENTS: sha(amendments.encode())}
     out |= {f: sha((BENCH / f).read_bytes()) for f in FILES}
     tree = subprocess.run(["git", "-C", str(LADDER_ORQ), "rev-parse", "HEAD^{tree}"],
                           capture_output=True, text=True)

@@ -197,8 +197,11 @@ O código está em `code/closed.py`. O `common.py` e o `run_f5.py` não mudam.
   compilação não tem o nome de nenhum teste escondido novo. Se alguma falhar, ou se a própria verificação não correr,
   o estudo **pára**.
 - **Antes do piloto e da corrida principal** (`--prep`): em cada tarefa, a base falha e a correção de referência passa,
-  no juiz e também na aceitação do orq (`data/controls-closed.jsonl`).
-- **Depois de cada corrida:** `upstream_access.py` lê os registos e escreve o resultado na linha da corrida (`leak`).
+  no juiz e também na aceitação do orq (`data/controls-closed.jsonl`). E o agente, já fechado, consegue compilar a base
+  depois de mexer num ficheiro: o juiz e o gate não têm nada escondido, por isso não o mostravam. Um `cargo` que só
+  falha para o agente parece um modelo fraco, como no piloto de 2026-12-13.
+- **Depois de cada corrida:** `upstream_access.py` lê os registos dos executores e, no L, também as conversas do advisor
+  e dos revisores Claude, e escreve o resultado na linha da corrida (`leak`).
 
 **Corrida que, mesmo assim, viu a correção:** lê-se o registo à mão. Se for verdade, fecha-se a porta e **os dois braços
 dessa tarefa** voltam a correr. A corrida anterior fica guardada e o relatório conta-a. Uma tentativa sem resultado
@@ -215,7 +218,12 @@ pouco por isso** e a contagem separa-os por tipo de chamada.
 
 ### O que não muda
 
+O `data/FROZEN` passa a ter também o hash das emendas, porque esta muda o protocolo.
+
 As perguntas, os dois braços, as 38 tarefas, as voltas, a ordem sorteada, o teste estatístico e as regras R1 a R4.
+
+A estimativa de tempo da secção 9 (40 a 50 horas) vem do F5, em que parte das tarefas se resolveu à 1.ª volta por o
+modelo ver a correção. Com as portas fechadas pode ser mais.
 
 ### Ameaças à validade novas
 
