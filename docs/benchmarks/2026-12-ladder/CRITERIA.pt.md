@@ -169,3 +169,72 @@ O que o `--check` diz nos três casos, para não haver dúvida sobre qual é qua
 
 No `data/FROZEN` mudou outra vez **uma linha e só uma**, o hash do próprio `code/freeze.py`, calculado à mão. A
 linha `orq-tree` continua por tocar, pela mesma razão da emenda 1.
+
+## Emenda 3, 2026-12-22: os agentes deixam de chegar à correção oficial
+
+**Estado: proposta. Só vale com um `data/FROZEN` novo, que ainda não foi escrito.** Não há corrida principal da F8.
+Há dois pilotos: o de 2026-12-13, inválido por falta do `cargo`, e o de 2026-12-21, com 8 em 8 resolvidas. Neste
+último, 4 das 8 corridas viram a correção oficial, 3 pela internet e 1 pelo registo local do cargo. No F5 foram 39 de
+190 (ver a errata do F5). Os dois pilotos ficam em `data/` e não contam.
+
+### O que muda
+
+| Porta | Antes | Agora |
+|---|---|---|
+| Rede | aberta | só o modelo, nos dois braços (`sandbox.network = "model"`). O juiz e os testes escondidos ficam como estavam |
+| Objetos do git | o clone trazia todos, incluindo o commit da correção | só o commit base e os antecessores |
+| Registo do cargo | versões posteriores do axum, tokio, globset e outros à vista | escondidas aos agentes. A axum 0.6.20, de que duas tarefas de axum dependem, fica só com o manifesto, o `build.rs` e o `lib.rs` |
+| Pasta de compilação | a do F5, com os testes escondidos **e a correção de referência** já compilados | os agentes recebem uma feita só a partir da base; a do F5 fica para o juiz e para a aceitação do L, que os agentes não veem |
+| Nomes | a pasta da corrida tinha o número do PR | um código sem significado |
+| Prompt | nada | uma frase, igual nos dois braços: não procurar a correção na web, no git, nas caches nem na compilação |
+
+O código está em `code/closed.py`. O `common.py` e o `run_f5.py` não mudam.
+
+### O que se verifica, e quando
+
+- **Antes de cada corrida**, de dentro do sandbox do agente, com as definições do próprio braço: a rede não responde, o
+  clone não tem commits posteriores, nenhuma linha da correção aparece nas versões do projeto no registo, e a pasta de
+  compilação não tem o nome de nenhum teste escondido novo. Se alguma falhar, ou se a própria verificação não correr,
+  o estudo **pára**.
+- **Antes do piloto e da corrida principal** (`--prep`): em cada tarefa, a base falha e a correção de referência passa,
+  no juiz e também na aceitação do orq (`data/controls-closed.jsonl`).
+- **Depois de cada corrida:** `upstream_access.py` lê os registos e escreve o resultado na linha da corrida (`leak`).
+
+**Corrida que, mesmo assim, viu a correção:** lê-se o registo à mão. Se for verdade, fecha-se a porta e **os dois braços
+dessa tarefa** voltam a correr. A corrida anterior fica guardada e o relatório conta-a. Uma tentativa sem resultado
+fica registada e não muda nada.
+
+### O orq em teste muda
+
+O `LADDER_ORQ` passa a `~/AI_PROJECTS/orquestrador-ladder2`, no ramo `executor-network`. Além do sandbox, traz tudo o
+que entrou no orq desde o `772ac57` (um comando que não pôde correr já não conta como prova, e o Claude instalado na
+HOME). Com a rede fechada, o `agy` deixa de ser o advisor de reserva e de rever código, porque a pesquisa dele corre na
+Google. Continua a ler os testes escondidos, o que não chega ao executor. As revisões passam para o Claude, e um patch
+escrito pelo Sonnet fica sem revisor de outra família; o juiz avalia-o na mesma. **Os tokens do Claude no L sobem um
+pouco por isso** e a contagem separa-os por tipo de chamada.
+
+### O que não muda
+
+As perguntas, os dois braços, as 38 tarefas, as voltas, a ordem sorteada, o teste estatístico e as regras R1 a R4.
+
+### Ameaças à validade novas
+
+6. **Recomeçar ou continuar.** O P continua sempre a partir do código da volta falhada. O L tem degraus que recomeçam da
+   base (`fresh`). Se o L ganhar, parte do ganho pode vir de recomeçar e não da escada. Há um sinal disso em modelos
+   pequenos: em problemas curtos de Python, com 1,5B e 3B, tentar de novo do zero bateu mostrar ao modelo o código
+   falhado por 6 a 7 pontos, e com 7B a diferença foi menor ([arXiv 2607.26117](https://arxiv.org/abs/2607.26117)). Não
+   se sabe se vale para um agente num repositório. O relatório separa o que o L resolveu em degraus que recomeçam.
+   Um terceiro braço (P a recomeçar da base em cada volta) responderia a isto; não está no estudo.
+7. **A memória do modelo.** Fechar as portas não apaga o que o modelo viu no treino.
+8. **O programa instalado.** O sistema pode ter o `rg` ou o `bat` numa versão com a correção. Mostra o comportamento, não o
+   código.
+
+### De onde vem
+
+- Rede só para o modelo, sem o commit da correção no git, registos lidos no fim: SWE-Bench Pro V2
+  ([arXiv 2610.24206](https://arxiv.org/abs/2610.24206)) e
+  [Cursor](https://cursor.com/blog/reward-hacking-coding-benchmarks).
+- Cortar a rede não chega, porque há artefactos locais, e a frase no prompt reduz as tentativas:
+  [arXiv 2609.06780](https://arxiv.org/abs/2609.06780).
+- Avaliar num ambiente separado do agente é o que mais fecha, e uma verificação que falha não pode contar como passada:
+  BenchShield ([arXiv 2609.11028](https://arxiv.org/abs/2609.11028)).

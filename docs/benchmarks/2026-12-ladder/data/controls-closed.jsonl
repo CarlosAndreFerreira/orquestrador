@@ -1,0 +1,4 @@
+{"task": "nushell__nushell-13605", "preflight": "closed", "negative": false, "negative_acceptance": false, "positive": true, "positive_acceptance": true, "ok": true}
+{"task": "sharkdp__bat-2650", "preflight": "closed", "negative": false, "negative_acceptance": false, "positive": true, "positive_acceptance": true, "ok": true}
+{"task": "tokio-rs__axum-734", "preflight": "closed", "negative": false, "negative_acceptance": false, "positive": true, "positive_acceptance": true, "ok": true}
+{"task": "tokio-rs__tokio-7139", "preflight": "closed", "negative": false, "negative_acceptance": false, "positive": true, "positive_acceptance": true, "ok": true}

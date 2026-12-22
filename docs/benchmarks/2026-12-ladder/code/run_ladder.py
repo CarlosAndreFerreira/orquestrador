@@ -8,18 +8,22 @@ judge, proxy, supervision, sandbox) imported unchanged from ../2026-12-e2e/code:
   P  Pi + qwen4 in a loop, up to 6 rounds (the ladder's local rounds: 2 + 1 + 2 + 1), after a failed round
      orq's own failure_summary(..., "none"): the same words L's executor gets
 
+The agents are closed in (amendment 3; closed.py says how and checks it before every run): no network but the model,
+no later commit, no later release of the project, no compiled hidden test. After every run the agents' logs are
+scanned for lines of the maintainers' fix.
+
 The orq under test is LADDER_ORQ (its own worktree, fixed at freeze time), not the F5 checkout, which stays
 pinned for F6. L keeps its state in its own folder, so its cloud calls neither use F6's daily budget nor
 enter `orq stats` of normal runs.
 
-  python3 run_ladder.py --dry-run           # what would run, in what order; runs nothing
+  python3 run_ladder.py --prep --pilot      # clean build dirs, leak checks and controls (or --prep --all)
+  python3 run_ladder.py --pilot --dry-run   # what would run, in what order; runs nothing
   python3 run_ladder.py --pilot             # the pilot tasks (section 4), not in the results
   python3 run_ladder.py --all               # every task x both arms; resumable
 """
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import random
 import subprocess
@@ -31,7 +35,7 @@ HERE = Path(__file__).resolve().parent
 BENCH = HERE.parent
 DATA = BENCH / "data"
 F5_CODE = BENCH.parent / "2026-12-e2e" / "code"
-LADDER_ORQ = Path(os.environ.get("LADDER_ORQ", Path.home() / "AI_PROJECTS/orquestrador-ladder"))
+LADDER_ORQ = Path(os.environ.get("LADDER_ORQ", Path.home() / "AI_PROJECTS/orquestrador-ladder2"))
 SEED = "f8-escada-2026-12-10"
 ARMS = ("L", "P")
 PILOT_N = 4
@@ -55,6 +59,9 @@ from orq.engine import failure_summary  # noqa: E402
 f5.ORQ = LADDER_ORQ                                      # arm_orq runs LADDER_ORQ/bin/orq
 f5.ORQ_STATE = common.WORK / "ladder-state"
 f5.B_ROUNDS = 6
+import closed  # noqa: E402  (after the orq under test and run_f5 are the ones loaded)
+
+closed.install(f5)
 BLIND = failure_summary("acceptance", "", "none")
 f5.hidden_feedback = lambda res: BLIND                   # P gets exactly what L's executor gets
 
@@ -62,9 +69,11 @@ _write_text = Path.write_text
 
 
 def _blind_toml(self: Path, data: str, *a, **kw):
-    """arm_orq writes its orq.toml with acceptance_feedback = "summary"; L runs with "none"."""
+    """arm_orq writes its orq.toml with acceptance_feedback = "summary" and an open sandbox; L runs with "none" and
+    closed."""
     if self.name == "orq.toml" and 'acceptance_feedback = "summary"' in data:
         data = data.replace('acceptance_feedback = "summary"', 'acceptance_feedback = "none"')
+        data = closed.toml(data)
     return _write_text(self, data, *a, **kw)
 
 
@@ -91,8 +100,12 @@ def check_single_orq() -> None:
         raise SystemExit(f"two copies of orq are loaded ({common.sandbox.__file__}, {f5.sandbox.__file__})")
 
 
-def run_one(arm: str, tid: str, tag: str) -> dict:
-    return f5.run_one("A1" if arm == "L" else "B", tid, tag) | {"arm": arm}
+def run_one(arm: str, tid: str, prefix: str) -> dict:
+    """The folder name is a hash: the agent sees its path, and `tokio-7139` in it is the number of the fix."""
+    tag = f"{prefix}-{arm}-{closed.alias(tid)}"
+    closed.start(tid, common.WORK / "runs" / tag)
+    row = f5.run_one("A1" if arm == "L" else "B", tid, tag) | {"arm": arm}
+    return row | {"leak": closed.scan(arm, tid, row)}
 
 
 def run_all(ids: list[str], res: Path, prefix: str, dry: bool) -> None:
@@ -107,9 +120,9 @@ def run_all(ids: list[str], res: Path, prefix: str, dry: bool) -> None:
                 print(f"would run {arm} {tid}")
                 continue
             print(f"[{time.strftime('%H:%M:%S')}] {arm} {tid}", flush=True)
-            row = run_one(arm, tid, f"{prefix}-{arm}-{tid}") | {"orq": orq_head()}
+            row = run_one(arm, tid, prefix) | {"orq": orq_head()}
             f5.append_row(res, row)
-            print("   ", {k: row.get(k) for k in ("resolved", "seconds", "rounds", "orq_status")}, flush=True)
+            print("   ", {k: row.get(k) for k in ("resolved", "seconds", "rounds", "orq_status", "leak")}, flush=True)
 
 
 def main() -> None:
@@ -118,16 +131,19 @@ def main() -> None:
     g.add_argument("--pilot", action="store_true")
     g.add_argument("--all", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--prep", action="store_true", help="prepare and check the tasks; no model runs")
     a = ap.parse_args()
     if not (LADDER_ORQ / "bin/orq").exists():
         raise SystemExit(f"no orq at {LADDER_ORQ} (set LADDER_ORQ or make the worktree)")
     check_single_orq()
-    ids, res, prefix = ((pilot_ids(), DATA / "pilot.jsonl", "lpilot") if a.pilot
-                        else (task_ids(), DATA / "results.jsonl", "lad"))
+    ids, res, prefix = ((pilot_ids(), DATA / "pilot.jsonl", "cpilot") if a.pilot
+                        else (task_ids(), DATA / "results.jsonl", "clad"))
     print(f"orq {orq_head()} at {LADDER_ORQ}; {len(ids)} tasks; feedback: {BLIND!r}")
     if a.dry_run:
         run_all(ids, res, prefix, dry=True)
         return
+    if a.prep:
+        raise SystemExit(closed.prep(ids, DATA / "controls-closed.jsonl"))
     proxy = subprocess.Popen([sys.executable, str(F5_CODE / "proxy.py"), "--port", str(f5.PORT), "--log",
                               str(f5.PROXY_LOG), "--tag-file", str(f5.TAG_FILE)], start_new_session=True)
     time.sleep(1)

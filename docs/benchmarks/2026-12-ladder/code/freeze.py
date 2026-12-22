@@ -20,10 +20,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BENCH = HERE.parent
 FROZEN = BENCH / "data" / "FROZEN"
-LADDER_ORQ = Path(os.environ.get("LADDER_ORQ", Path.home() / "AI_PROJECTS/orquestrador-ladder"))
+LADDER_ORQ = Path(os.environ.get("LADDER_ORQ", Path.home() / "AI_PROJECTS/orquestrador-ladder2"))
 PROTOCOL = "CRITERIA.pt.md"
 FREEZE_SECTION = "\n## 10. Congelamento"
-FILES = ["code/run_ladder.py", "code/freeze.py", "../2026-12-e2e/code/run_f5.py", "../2026-12-e2e/code/common.py",
+FILES = ["code/run_ladder.py", "code/closed.py", "code/freeze.py", "../2026-12-e2e/code/upstream_access.py",
+         "../2026-12-e2e/code/run_f5.py", "../2026-12-e2e/code/common.py",
          "../2026-12-e2e/code/proxy.py", "../2026-12-e2e/data/tasks.json", "../2026-12-e2e/data/controls.jsonl"]
 
 

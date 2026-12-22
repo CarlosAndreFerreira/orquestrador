@@ -1,0 +1,17 @@
+orq 772ac5702306 at ~/AI_PROJECTS/orquestrador-ladder; 4 tasks; feedback: 'Hidden acceptance tests failed. Re-read the criteria, especially edge cases.'
+[23:20:04] P nushell__nushell-13605
+    {'resolved': True, 'seconds': 151.4, 'rounds': [{'status': 'exit:0', 'seconds': 151.4, 'clean': True, 'requests': 52, 'prompt_tokens': 564694, 'output_tokens': 12080, 'model_seconds': 674.1, 'n': 1, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None}
+[23:23:35] L nushell__nushell-13605
+    {'resolved': True, 'seconds': 279.1, 'rounds': 1, 'orq_status': 'passed'}
+[23:28:59] P sharkdp__bat-2650
+    {'resolved': True, 'seconds': 357.1, 'rounds': [{'status': 'stopped:idle', 'seconds': 357.1, 'clean': True, 'requests': 42, 'prompt_tokens': 468268, 'output_tokens': 10494, 'model_seconds': 526.5, 'n': 1, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None}
+[23:35:20] L sharkdp__bat-2650
+    {'resolved': True, 'seconds': 837.6, 'rounds': 2, 'orq_status': 'passed'}
+[23:49:25] P tokio-rs__axum-734
+    {'resolved': True, 'seconds': 285.7, 'rounds': [{'status': 'exit:0', 'seconds': 285.7, 'clean': True, 'requests': 80, 'prompt_tokens': 1118988, 'output_tokens': 24689, 'model_seconds': 772.9, 'n': 1, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None}
+[23:54:33] L tokio-rs__axum-734
+    {'resolved': True, 'seconds': 379.0, 'rounds': 1, 'orq_status': 'passed'}
+[00:00:58] P tokio-rs__tokio-7139
+    {'resolved': True, 'seconds': 231.0, 'rounds': [{'status': 'exit:0', 'seconds': 231.0, 'clean': True, 'requests': 34, 'prompt_tokens': 349198, 'output_tokens': 7528, 'model_seconds': 175.5, 'n': 1, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None}
+[00:05:11] L tokio-rs__tokio-7139
+    {'resolved': True, 'seconds': 372.5, 'rounds': 1, 'orq_status': 'passed'}
