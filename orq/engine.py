@@ -283,11 +283,18 @@ class Engine:
         sandbox hides, so git would fail inside it. --no-hardlinks: no object file is shared with the user's repo.
         The clone has no remote, so nothing in the sandbox can push anywhere."""
         wt.parent.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(["git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", str(repo), str(wt)],
-                           capture_output=True, text=True)
-        if r.returncode:
-            raise RuntimeError(f"git clone: {r.stderr.strip()[:300]}")
-        self.git(wt, "remote", "remove", "origin")
+        if sandbox.EXTRA["network"] == "model":
+            # A clone of a local path copies every object, also those no branch reaches: the later commits, one of
+            # which can be the fix. A fetch of one commit brings that commit and its ancestors, and nothing else.
+            steps = [["git", "init", "--quiet", str(wt)],
+                     ["git", "-C", str(wt), "fetch", "--quiet", "--no-tags", str(repo), base]]
+        else:
+            steps = [["git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", str(repo), str(wt)],
+                     ["git", "-C", str(wt), "remote", "remove", "origin"]]
+        for cmd in steps:
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode:
+                raise RuntimeError(f"git {cmd[1] if cmd[1] != '-C' else cmd[3]}: {r.stderr.strip()[:300]}")
         self.git(wt, "checkout", "-q", "-b", branch, base)
 
     def reset(self, wt: Path, base: str) -> None:

@@ -323,9 +323,13 @@ execução é um processo independente, por isso continua quando a sessão do Cl
   ([errata](docs/benchmarks/2026-12-e2e/README.md#erratum-2026-12-21-the-agents-could-fetch-the-fix)). Sozinho não
   chega: as versões posteriores numa cache de pacotes também têm a correção (`sandbox.mask`), tal como os commits
   posteriores que fiquem no clone.
-- **Limite:** uma pasta de compilação em `sandbox.rw` é partilhada pelo executor e pelas verificações. Depois de um
-  teste escondido ser compilado lá, um executor podia ler o binário do teste. Quando isso importar, faz o comando de
-  aceitação compilar noutro sítio.
+- **Uma pasta de compilação em `sandbox.rw` é partilhada pelo executor e pelas verificações.** Depois de um teste
+  escondido ser compilado lá, um executor pode ler o binário do teste. Dá aos testes escondidos uma pasta própria
+  com `sandbox.acceptance_rw`, que nenhum agente vê, e faz o comando de aceitação compilar nela (no cargo:
+  `CARGO_TARGET_DIR=...`).
+- **O Claude e o agy não veem as tuas outras conversas.** Os dois guardam-nas ao lado do login, por isso o sandbox
+  põe pastas vazias no lugar delas. Uma consequência: as chamadas do orq não deixam transcrição em
+  `~/.claude/projects`.
 - **Limite:** com `sandbox.enabled = false`, um servidor OpenCode privado não morre quando o worker morre
   (é o `--die-with-parent` do bwrap que os liga). Se um worker falhar nesse modo, corre `orq abort <run>`: também marca como `aborted` as tarefas da run que não terminaram.
 - **Ferramentas de compilação:** acrescenta em `[sandbox]` o que as verificações precisam. Por exemplo,

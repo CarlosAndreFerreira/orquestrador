@@ -310,9 +310,12 @@ detached process, so it continues when the Claude session ends.
   runs ([erratum](docs/benchmarks/2026-12-e2e/README.md#erratum-2026-12-21-the-agents-could-fetch-the-fix)). It
   is not enough by itself: later releases in a package cache hold the fix too (`sandbox.mask`), as do later
   commits left in the clone.
-- **Limit:** a build directory in `sandbox.rw` is shared by the executor and the checks. After a hidden test is
-  compiled there, an executor could read the test's binary. Have the acceptance command build somewhere else when
-  that matters.
+- **A build directory in `sandbox.rw` is shared by the executor and the checks.** After a hidden test is compiled
+  there, an executor can read the test's binary. Give the hidden tests their own directory with
+  `sandbox.acceptance_rw`, which no agent sees, and make the acceptance command build in it (for cargo:
+  `CARGO_TARGET_DIR=...`).
+- **Claude and agy do not see your other conversations.** Both keep them next to their login, so the sandbox puts
+  empty directories in their place. A consequence: orq's own calls leave no transcript in `~/.claude/projects`.
 - **Limit:** agents keep the environment orq was started with, because their CLIs read provider settings from
   it. A key exported there (for example `OPENROUTER_API_KEY`) is visible to the commands an agent runs, and the
   agent has the network unless `sandbox.network = "model"`. Prefer the key file, which the sandbox hides.

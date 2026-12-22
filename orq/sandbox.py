@@ -33,7 +33,7 @@ from orq import netgate
 
 # Set once from the config by the engine/CLI: toolchains the agents and checks need (e.g. ~/.cargo, ~/.rustup
 # read-only, a shared build cache read-write) and environment variables (e.g. CARGO_NET_OFFLINE=true).
-EXTRA = {"ro": (), "rw": (), "env": {}, "pass_env": (), "network": "open", "mask": ()}
+EXTRA = {"ro": (), "rw": (), "env": {}, "pass_env": (), "network": "open", "mask": (), "acceptance_rw": ()}
 NETWORKS = ("open", "model")
 # What a check needs to find its tools and print text. Nothing here is a credential.
 CLEAN_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME", "SHELL")
@@ -82,6 +82,7 @@ def configure(cfg_sandbox: dict) -> None:
     EXTRA["pass_env"] = tuple(str(n) for n in cfg_sandbox.get("pass_env") or ())
     EXTRA["network"] = cfg_sandbox.get("network", "open")
     EXTRA["mask"] = tuple(Path(p).expanduser() for p in cfg_sandbox.get("mask") or ())
+    EXTRA["acceptance_rw"] = tuple(Path(p).expanduser() for p in cfg_sandbox.get("acceptance_rw") or ())
 
 
 def hide(paths) -> None:
@@ -149,7 +150,9 @@ def _through(gate: Gate, args: list[str], cmd: list[str]) -> list[str]:
 
 
 def wrap(cmd: list[str], rw: tuple = (), ro: tuple = (), no_network: bool = False,
-         clean_env: bool = False, gate: Gate = Gate()) -> list[str]:
+         clean_env: bool = False, gate: Gate = Gate(), hide: tuple = ()) -> list[str]:
+    """clean_env marks a check (gate, acceptance, probe); every other command is an agent, and only agents get the
+    masks: `sandbox.mask` and `hide` (parts of `rw` this one agent has no need to read)."""
     if not available():
         raise RuntimeError("bubblewrap (bwrap) is required for sandboxed agents; install it or set sandbox=false")
     home = Path.home()
@@ -157,7 +160,7 @@ def wrap(cmd: list[str], rw: tuple = (), ro: tuple = (), no_network: bool = Fals
             "--tmpfs", str(home), "--tmpfs", "/tmp", "--tmpfs", "/run", "--die-with-parent", "--new-session"]
     args += ["--unshare-net"] if no_network or gate.closed else _name_resolution()
     # Before the binds below: a path bound on purpose (the worktree, a copy with the tests) stays visible.
-    for p in _HIDDEN:
+    for p in (*_HIDDEN, *EXTRA["acceptance_rw"]):
         if p.is_dir() and not _already_empty(p, home):
             args += ["--tmpfs", str(p)]
     if clean_env:
@@ -177,7 +180,7 @@ def wrap(cmd: list[str], rw: tuple = (), ro: tuple = (), no_network: bool = Fals
                 continue
             p.mkdir(parents=True, exist_ok=True)
         args += ["--bind", str(p), str(p)]
-    for p in EXTRA["mask"]:           # after the binds: hides a part of what they show
+    for p in () if clean_env else (*EXTRA["mask"], *hide):      # after the binds: hides a part of what they show
         if p.exists():
             args += ["--tmpfs", str(p)] if p.is_dir() else ["--ro-bind", "/dev/null", str(p)]
     for k, v in (EXTRA["env"] | lane_env).items():

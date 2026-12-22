@@ -102,7 +102,8 @@ enabled = true                 # bubblewrap for agents, checks and probes. Keep 
 # download the fix (it happened in F5). It needs the pi harness, and agy only reads the hidden tests: its web search
 # runs at Google, so its advice and its reviews would bring the web back to the executor.
 network = "open"
-# mask = ["~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.54.1"]   # hide a part of what `ro` shows
+# mask = ["~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.54.1"]   # hidden from agents
+# acceptance_rw = ["~/.cache/orq-acceptance"]   # only the hidden tests see it: their own build directory
 
 [skills]                       # AQP skills named in prompts at each stage
 execute = "tdd-loop"

@@ -113,14 +113,17 @@ DEFAULTS: dict = {
     # ro/rw: extra paths visible in the sandbox (toolchains, a shared build cache). env: extra variables.
     # pass_env: names of variables of orq's own environment that checks and probes may see. They start from an
     # empty environment (PATH, the locale and a few others aside), so nothing exported for an agent reaches them.
-    # mask: files and directories to hide inside what ro/rw show, from agents and checks. For a benchmark: later
+    # acceptance_rw: directories only the hidden tests see, for example their own build directory. Agents, the gate and
+    # probes do not see them.
+    # mask: files and directories to hide from agents inside what ro/rw show. A path that does not exist is an error,
+    # because a mask with a typing error would hide nothing and say nothing. For a benchmark: later
     # releases of the project under test in ~/.cargo/registry, which hold the fix.
     # network: what the AGENTS reach (checks and probes have no network in either mode).
     #   "open"   the machine's network. Real tasks may need a dependency, a document or an API.
     #   "model"  only the agent's model: Ollama's inference paths, or the API of the cloud CLI. For benchmarks on
     #            public repositories, where the agent could download the fix (F5's erratum, 2026-12-21).
     "sandbox": {"enabled": True, "ro": [], "rw": [], "env": {}, "pass_env": [], "network": "open",
-                "mask": []},
+                "mask": [], "acceptance_rw": []},
     # Which AQP skill the prompt asks for at each stage (skills are installed in the repo or user profile).
     "skills": {"execute": "tdd-loop"},
     "paths": {"state": "~/.local/state/orq"},
@@ -183,9 +186,13 @@ def validate(cfg: dict) -> None:
     pass_env = cfg["sandbox"].get("pass_env", [])
     if not isinstance(pass_env, list) or not all(isinstance(n, str) and n for n in pass_env):
         raise ValueError("sandbox.pass_env must be a list of variable names")
-    mask = cfg["sandbox"].get("mask", [])
-    if not isinstance(mask, list) or not all(isinstance(p, str) and p.startswith(("/", "~/")) for p in mask):
-        raise ValueError("sandbox.mask must be a list of absolute paths")
+    for key in ("mask", "acceptance_rw"):
+        paths = cfg["sandbox"].get(key, [])
+        if not isinstance(paths, list) or not all(isinstance(p, str) and p.startswith(("/", "~/")) for p in paths):
+            raise ValueError(f"sandbox.{key} must be a list of absolute paths")
+    for p in cfg["sandbox"].get("mask", []):
+        if not Path(p).expanduser().exists():
+            raise ValueError(f"sandbox.mask: {p} does not exist, so it would hide nothing")
     net = cfg["sandbox"].get("network", "open")
     if net not in ("open", "model"):
         raise ValueError(f'sandbox.network must be "open" or "model": {net!r}')

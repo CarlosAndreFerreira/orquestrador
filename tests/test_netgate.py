@@ -16,7 +16,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from orq import cloud, config, policy, proc, sandbox
+from orq import cloud, config, policy, proc, sandbox, verify
+
+
+def cfg(**over):
+    return config._merge(copy.deepcopy(config.DEFAULTS), over)
 
 
 class FakeModel(http.server.BaseHTTPRequestHandler):
@@ -118,11 +122,59 @@ class NetworkOfTheAgents(unittest.TestCase):
             (self.wt / n).mkdir()
             (self.wt / n / "lib.rs").write_text(n)
         (self.wt / "crate-1.1.crate").write_text("packed")
-        sandbox.configure({"mask": [str(self.wt / "crate-1.1"), str(self.wt / "crate-1.1.crate"), "/no/such/path"]})
+        sandbox.configure({"mask": [str(self.wt / "crate-1.1"), str(self.wt / "crate-1.1.crate")]})
         r = proc.run(sandbox.wrap(["sh", "-c", "cat crate-1.0/lib.rs; ls -A crate-1.1 | wc -l; "
                                    "cat crate-1.1.crate"], rw=(self.wt,)), cwd=self.wt, timeout=20)
         self.assertTrue(r.output.startswith("crate-1.00\n"), r.output)
         self.assertNotIn("packed", r.output)
+
+    def test_a_mask_that_would_hide_nothing_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            config.validate(cfg(sandbox={"mask": ["/no/such/path"]}))
+
+    def test_masks_are_for_agents_and_acceptance_rw_is_for_the_hidden_tests(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:          # neither HOME nor /tmp: visible through /
+            build, secret = Path(d) / "build", self.wt / "secret"
+            build.mkdir()
+            (build / "bin").write_text("compiled hidden test")
+            secret.mkdir()
+            (secret / "fix").write_text("the fix")
+            sandbox.configure({"mask": [str(secret)], "acceptance_rw": [str(build)]})
+            show = f"cat {build}/bin; cat {secret}/fix"
+            agent = proc.run(sandbox.wrap(["sh", "-c", show], rw=(self.wt,)), cwd=self.wt, timeout=20).output
+            self.assertNotIn("hidden", agent)
+            self.assertNotIn("the fix", agent)
+            gate = verify.gate(self.wt, [f"cat {secret}/fix", f"! cat {build}/bin"])
+            self.assertTrue(gate.ok, gate.output)
+            (self.wt / "acc").mkdir()
+            a = verify.acceptance(self.wt, self.wt / "acc", f"cat {build}/bin && touch {build}/new")
+            self.assertTrue(a.ok and (build / "new").exists(), a.output)
+
+    def test_a_closed_workspace_has_no_later_commit(self):
+        from orq.engine import Engine
+        repo = self.wt / "repo"
+
+        def git(*a, at=repo):
+            return subprocess.run(["git", "-C", str(at), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a],
+                                  capture_output=True, text=True)
+        repo.mkdir()
+        git("init", "-q", "-b", "main")
+        shas = []
+        for text in ("old", "base", "fix"):
+            (repo / "f").write_text(text)
+            git("add", "f")
+            git("commit", "-qm", text)
+            shas.append(git("rev-parse", "HEAD").stdout.strip())
+        for network, seen in (("model", False), ("open", True)):
+            eng = Engine(cfg(sandbox={"network": network}, paths={"state": tempfile.mkdtemp()}), mock.Mock(),
+                         mem=mock.Mock())
+            self.addCleanup(sandbox.configure, {})
+            wt = self.wt / f"wt-{network}"
+            eng.workspace(repo, wt, shas[1], "orq/x")
+            self.assertEqual((wt / "f").read_text(), "base")
+            self.assertEqual(git("log", "--format=%s", at=wt).stdout.split(), ["base", "old"])
+            self.assertEqual(git("cat-file", "-e", shas[2], at=wt).returncode == 0, seen)
+            self.assertEqual(git("remote", at=wt).stdout, "")
 
     def test_exit_code_and_output_pass_through(self):
         r = proc.run(sandbox.wrap(["sh", "-c", "echo out; exit 7"], gate=self.model()), timeout=20)
@@ -157,26 +209,23 @@ class NetworkOfTheAgents(unittest.TestCase):
 
 
 class ClosedNetworkRules(unittest.TestCase):
-    def cfg(self, **over):
-        return config._merge(copy.deepcopy(config.DEFAULTS), over)
-
     def test_the_default_is_open(self):
         self.assertEqual(config.DEFAULTS["sandbox"]["network"], "open")
 
     def test_what_cannot_be_closed_is_refused(self):
-        config.validate(self.cfg(sandbox={"network": "model"}))
+        config.validate(cfg(sandbox={"network": "model"}))
         for bad in ({"sandbox": {"network": "off"}},
                     {"sandbox": {"network": "model", "enabled": False}},
                     {"sandbox": {"network": "model"}, "executor": {"harness": "opencode"}},
                     {"sandbox": {"network": "model"}, "ladder": [{"kind": "cloud", "agent": "agy", "rounds": 1}]}):
             with self.assertRaises(ValueError, msg=json.dumps(bad)):
-                config.validate(self.cfg(**bad))
+                config.validate(cfg(**bad))
 
     def test_agents_with_a_web_search_stay_out_of_the_executors_loop(self):
-        closed = self.cfg(sandbox={"network": "model"})
+        closed = cfg(sandbox={"network": "model"})
         self.assertTrue(policy.searches_the_web(closed, "agy"))
         self.assertFalse(policy.searches_the_web(closed, "claude"))
-        self.assertFalse(policy.searches_the_web(self.cfg(), "agy"))
+        self.assertFalse(policy.searches_the_web(cfg(), "agy"))
 
     def test_agy_reads_the_hidden_tests_but_does_not_review_or_advise(self):
         from orq.engine import Engine
@@ -185,7 +234,7 @@ class ClosedNetworkRules(unittest.TestCase):
         def fake(agent, *a, **kw):
             asked.append(agent)
             return cloud.CloudResult(True, {"verdict": "APPROVE", "hint": "h", "reasons": []}, "", 1.0)
-        eng = Engine(self.cfg(sandbox={"network": "model"}, paths={"state": tempfile.mkdtemp()}),
+        eng = Engine(cfg(sandbox={"network": "model"}, paths={"state": tempfile.mkdtemp()}),
                      mock.Mock(calls_today=lambda a: 0), mem=mock.Mock())
         self.addCleanup(sandbox.configure, {})
         with mock.patch.object(cloud, "ask_json", fake):

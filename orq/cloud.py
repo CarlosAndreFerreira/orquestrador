@@ -119,8 +119,25 @@ def _no_web_tools() -> list[str]:
     return ["--disallowedTools", "WebSearch", "WebFetch"] if sandbox.EXTRA["network"] == "model" else []
 
 
+# The CLIs keep the conversations of every project in the directory that also holds their login. An agent works for one
+# project: it gets an empty directory in their place. What the CLI writes there is gone when it ends.
+CLAUDE_PRIVATE = ("projects", "file-history", "paste-cache", "shell-snapshots", "child-logs", "backups", "sessions",
+                  "history.jsonl")
+AGY_PRIVATE = ("brain", "conversations", "knowledge", "scratch")
+
+
+def _private(agent: str) -> tuple[Path, ...]:
+    home = Path.home()
+    if agent == "claude":
+        return tuple(home / ".claude" / n for n in CLAUDE_PRIVATE)
+    return tuple(d / n for d in sorted((home / ".gemini").glob("antigravity*")) for n in AGY_PRIVATE)
+
+
 def _wrap(cmd: list[str], rw: tuple, ro: tuple, sandboxed: bool, hosts: tuple = (), bus: tuple = ()) -> list[str]:
-    return sandbox.wrap(cmd, rw=rw, ro=ro, gate=sandbox.agent_gate(hosts=hosts, bus=bus)) if sandboxed else cmd
+    if not sandboxed:
+        return cmd
+    agent = "agy" if cmd[0] == AGY else "claude"
+    return sandbox.wrap(cmd, rw=rw, ro=ro, gate=sandbox.agent_gate(hosts=hosts, bus=bus), hide=_private(agent))
 
 
 def _parse(out: str, seconds: float) -> CloudResult:
