@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Write data/FROZEN, or check it (the same scheme as F5 and F6).
 
-Frozen: CRITERIA.pt.md (up to `## 10. Congelamento`, and the amendments after it, as two entries), the runner, the F5 files it imports, and the git tree of
-the orq under test (the tree, not the commit: a merge with another commit id but the same content still counts).
-Hashes are taken with CRLF turned into LF.
+Frozen: CRITERIA.pt.md (up to `## 10. Congelamento`, and the amendments after it, as two entries), the runner, the
+F5 files it imports, and the git tree of the orq under test (the tree, not the commit: a merge with another commit id
+but the same content still counts). Hashes are taken with CRLF turned into LF.
 
   python3 freeze.py            # write data/FROZEN
   python3 freeze.py --check    # exit 1 on any difference
