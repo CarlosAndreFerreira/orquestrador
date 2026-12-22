@@ -44,6 +44,13 @@ def reviewers(cfg: dict, author: str) -> list[str]:
     return [c for c in ("agy", "claude") if family(cfg, c) != fam]
 
 
+def searches_the_web(cfg: dict, agent: str) -> bool:
+    """With sandbox.network = "model", an agent whose answer reaches the executor must not have the web either. agy's
+    search_web runs at Google, where orq's relay cannot see it, and agy has no option to turn it off (checked
+    2026-12-22: behind the relay it still found the pull request that fixes a task). Claude's is turned off by flag."""
+    return agent == "agy" and cfg["sandbox"].get("network", "open") == "model"
+
+
 def reviewer(cfg: dict, author: str) -> str | None:
     r = reviewers(cfg, author)
     return r[0] if r else None

@@ -14,6 +14,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -107,8 +108,43 @@ def claude_starts(sandboxed: bool = True) -> bool | str:
     return f"does not start{where} ({r.status}): {r.output.strip()[-300:]}"
 
 
-def _wrap(cmd: list[str], rw: tuple, ro: tuple, sandboxed: bool) -> list[str]:
-    return sandbox.wrap(cmd, rw=rw, ro=ro) if sandboxed else cmd
+# What each CLI reaches with sandbox.network = "model": its API and its login, found by reading what the relay refused
+# (2026-12-22). The rest (telemetry, updates, MCP servers, avatars) fails and does no harm.
+CLAUDE_HOSTS = ("api.anthropic.com", "platform.claude.com")
+AGY_HOSTS = ("daily-cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com")
+AGY_BUS = ("org.freedesktop.secrets",)       # agy keeps its login in the desktop keyring
+
+
+def _no_web_tools() -> list[str]:
+    """WebSearch runs on Anthropic's side, so the relay cannot see it: with a closed network, take it away."""
+    return ["--disallowedTools", "WebSearch", "WebFetch"] if sandbox.EXTRA["network"] == "model" else []
+
+
+# The CLIs keep the conversations of every project in the directory that also holds their login. An agent works for one
+# project: it gets an empty directory in their place. The call's own conversation is kept in TRANSCRIPTS, which the
+# engine sets to a directory of the run: it is the only record of the commands an advisor or a reviewer ran.
+TRANSCRIPTS: Path | None = None
+CLAUDE_PRIVATE = ("projects", "file-history", "paste-cache", "shell-snapshots", "child-logs", "backups", "sessions",
+                  "history.jsonl")
+AGY_PRIVATE = ("brain", "conversations", "knowledge", "scratch")
+
+
+def _private(agent: str) -> tuple[Path, ...]:
+    home = Path.home()
+    if agent == "claude":
+        return tuple(home / ".claude" / n for n in CLAUDE_PRIVATE)
+    return tuple(d / n for d in sorted((home / ".gemini").glob("antigravity*")) for n in AGY_PRIVATE)
+
+
+def _wrap(cmd: list[str], rw: tuple, ro: tuple, sandboxed: bool, hosts: tuple = (), bus: tuple = ()) -> list[str]:
+    if not sandboxed:
+        return cmd
+    agent = "agy" if cmd[0] == AGY else "claude"
+    kept = [p for p in _private(agent) if p.name in ("projects", "conversations")]
+    call = f"{time.strftime('%H%M%S')}.{agent}-{uuid.uuid4().hex[:6]}"
+    instead = tuple((p, TRANSCRIPTS / call / p.parent.name.lstrip(".")) for p in kept) if TRANSCRIPTS else ()
+    return sandbox.wrap(cmd, rw=rw, ro=ro, gate=sandbox.agent_gate(hosts=hosts, bus=bus), hide=_private(agent),
+                        instead=instead)
 
 
 def _parse(out: str, seconds: float) -> CloudResult:
@@ -162,9 +198,10 @@ def claude_json(prompt: str, schema: dict, model: str, cwd: Path, timeout: float
     # Advisors and reviewers get all context in the prompt, so they need no customization. --safe-mode skips
     # CLAUDE.md, skills, plugins and hooks: project hooks otherwise run even in -p (checked 2026-12-03), and this
     # process can write to ~/.claude.
-    cmd += ["--safe-mode"]
+    cmd += ["--safe-mode", *_no_web_tools()]
     home = Path.home()
-    r = proc.run(_wrap(cmd, rw=(home / ".claude", home / ".claude.json"), ro=(cwd, *claude_ro), sandboxed=sandboxed),
+    r = proc.run(_wrap(cmd, rw=(home / ".claude", home / ".claude.json"), ro=(cwd, *claude_ro), sandboxed=sandboxed,
+                       hosts=CLAUDE_HOSTS),
                  cwd=cwd, timeout=timeout, env=_claude_env())
     if r.status == "timeout":
         return CloudResult(False, None, "", r.seconds, error="timeout")
@@ -197,10 +234,12 @@ def claude_execute(prompt: str, model: str, worktree: Path, timeout: float = 120
     """Claude as an executor: may edit the worktree and run commands, inside the sandbox only."""
     claude, claude_ro = _claude(sandboxed)
     cmd = [claude, "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose", *NO_MCP,
-           "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep"]
+           "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep",
+           *_no_web_tools()]
     home = Path.home()
     return _supervised("claude", _wrap(cmd, rw=(worktree, home / ".claude", home / ".claude.json"), ro=claude_ro,
-                                       sandboxed=sandboxed), worktree, timeout, supervisor, env=_claude_env())
+                                       sandboxed=sandboxed, hosts=CLAUDE_HOSTS), worktree, timeout, supervisor,
+                       env=_claude_env())
 
 
 def agy_json(prompt: str, schema: dict, cwd: Path, timeout: float = 900, sandboxed: bool = True,
@@ -210,7 +249,7 @@ def agy_json(prompt: str, schema: dict, cwd: Path, timeout: float = 900, sandbox
     cmd += ["--model", model] if model else []
     cmd += ["--effort", effort] if effort else []
     home = Path.home()
-    r = proc.run(_wrap(cmd, rw=(home / ".gemini",), ro=(cwd,), sandboxed=sandboxed),
+    r = proc.run(_wrap(cmd, rw=(home / ".gemini",), ro=(cwd,), sandboxed=sandboxed, hosts=AGY_HOSTS, bus=AGY_BUS),
                  cwd=cwd, timeout=timeout)
     if r.status == "timeout":
         return CloudResult(False, None, "", r.seconds, error="timeout")
@@ -222,8 +261,8 @@ def agy_execute(prompt: str, worktree: Path, timeout: float = 1200, sandboxed: b
     cmd = [AGY, "-p", prompt, "--mode", "accept-edits", "--output-format", "stream-json"]
     cmd += ["--model", model] if model else []
     home = Path.home()
-    return _supervised("agy", _wrap(cmd, rw=(worktree, home / ".gemini"), ro=(), sandboxed=sandboxed), worktree,
-                       timeout, supervisor)
+    return _supervised("agy", _wrap(cmd, rw=(worktree, home / ".gemini"), ro=(), sandboxed=sandboxed, hosts=AGY_HOSTS,
+                                    bus=AGY_BUS), worktree, timeout, supervisor)
 
 
 OPENROUTER = "https://openrouter.ai/api/v1"

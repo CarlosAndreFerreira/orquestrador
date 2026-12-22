@@ -129,12 +129,12 @@ def could_not_run(command: str, status: str, output: str) -> tuple[bool, str]:
 
 
 def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool, ro: tuple = (),
-                network: bool = False) -> Check:
+                network: bool = False, rw: tuple = ()) -> Check:
     outs = []
     for c in commands:
         cmd = ["bash", "-c", c]
         if sandboxed:
-            cmd = sandbox.wrap(cmd, rw=(cwd,), ro=ro, no_network=not network, clean_env=True)
+            cmd = sandbox.wrap(cmd, rw=(cwd, *rw), ro=ro, no_network=not network, clean_env=True)
         r = proc.run(cmd, cwd=cwd, timeout=timeout)
         outs.append(f"$ {c}\n{r.output.strip()}\n[{r.status}]")
         if not r.ok:
@@ -163,7 +163,10 @@ def acceptance(worktree: Path, tests_dir: Path, command: str, timeout: float = 6
         shutil.copytree(worktree, copy, symlinks=True,
                         ignore=shutil.ignore_patterns(".git", "__pycache__", ".agent-memory"))
         shutil.copytree(tests_dir, copy, dirs_exist_ok=True, copy_function=shutil.copy)
-        return _run_checks([command], copy, timeout, sandboxed, ro=(worktree,), network=network)
+        # sandbox.acceptance_rw is bound here and nowhere else: a build directory for the hidden tests, so that no
+        # agent finds a compiled one in the build directory it shares with the gate.
+        return _run_checks([command], copy, timeout, sandboxed, ro=(worktree,), network=network,
+                           rw=sandbox.EXTRA["acceptance_rw"])
 
 
 def acceptance_fails_on_base(repo: Path, base: str, tests_dir: Path, command: str, sandboxed: bool = True,

@@ -97,6 +97,13 @@ enabled = true                 # bubblewrap for agents, checks and probes. Keep 
 # Checks and probes start from an empty environment (PATH, the locale and a few others aside). Name here the
 # variables of your shell that your checks need, e.g. ["JAVA_HOME"]. Never a credential: probes are model-written.
 # pass_env = []
+# What the agents reach. "open": this machine's network, for tasks that need a dependency, a document or an API.
+# "model": only the agent's own model. Use it to benchmark on public repositories: with a network, an agent can
+# download the fix (it happened in F5). It needs the pi harness, and agy only reads the hidden tests: its web search
+# runs at Google, so its advice and its reviews would bring the web back to the executor.
+network = "open"
+# mask = ["~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.54.1"]   # hidden from agents
+# acceptance_rw = ["~/.cache/orq-acceptance"]   # only the hidden tests see it: their own build directory
 
 [skills]                       # AQP skills named in prompts at each stage
 execute = "tdd-loop"

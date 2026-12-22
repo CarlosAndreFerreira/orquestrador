@@ -283,11 +283,18 @@ class Engine:
         sandbox hides, so git would fail inside it. --no-hardlinks: no object file is shared with the user's repo.
         The clone has no remote, so nothing in the sandbox can push anywhere."""
         wt.parent.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(["git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", str(repo), str(wt)],
-                           capture_output=True, text=True)
-        if r.returncode:
-            raise RuntimeError(f"git clone: {r.stderr.strip()[:300]}")
-        self.git(wt, "remote", "remove", "origin")
+        if sandbox.EXTRA["network"] == "model":
+            # A clone of a local path copies every object, also those no branch reaches: the later commits, one of
+            # which can be the fix. A fetch of one commit brings that commit and its ancestors, and nothing else.
+            steps = [["git", "init", "--quiet", str(wt)],
+                     ["git", "-C", str(wt), "fetch", "--quiet", "--no-tags", str(repo), base]]
+        else:
+            steps = [["git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", str(repo), str(wt)],
+                     ["git", "-C", str(wt), "remote", "remove", "origin"]]
+        for cmd in steps:
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode:
+                raise RuntimeError(f"git {cmd[1] if cmd[1] != '-C' else cmd[3]}: {r.stderr.strip()[:300]}")
         self.git(wt, "checkout", "-q", "-b", branch, base)
 
     def reset(self, wt: Path, base: str) -> None:
@@ -476,6 +483,9 @@ class Engine:
         for agent, model, effort in tries:
             if agent in self.down:
                 continue
+            if policy.searches_the_web(self.cfg, agent):
+                self.state.event("advisor", run_id, task.id, agent, model, outcome="skipped:network")
+                continue
             if not policy.within_budget(self.cfg, agent, self.state.calls_today(agent)):
                 self.state.event("advisor", run_id, task.id, agent, model, outcome="skipped:budget")
                 continue
@@ -511,6 +521,10 @@ class Engine:
         for who in policy.reviewers(self.cfg, author):
             if who in self.down:
                 notes.append(f"{who} skipped: unavailable earlier in this run ({self.down[who]})")
+                continue
+            # The reasons of a review go back to the executor. A reading of the hidden tests does not.
+            if kind == "review" and policy.searches_the_web(self.cfg, who):
+                notes.append(f'{who} skipped: it can search the web, and sandbox.network is "model"')
                 continue
             if not policy.within_budget(self.cfg, who, self.state.calls_today(who)):
                 notes.append(f"{who} skipped: daily budget used")
@@ -950,6 +964,7 @@ class Engine:
         base_sha, head_sha = (self.git(repo, "rev-parse", "--verify", f"{r}^{{commit}}") for r in (base, head))
         review_id = "review-" + time.strftime("%Y%m%d-%H%M%S")
         wt = Path(self.cfg["paths"]["state"]) / "reviews" / review_id
+        cloud.TRANSCRIPTS = wt.with_name(f"{review_id}.transcripts")
         self.workspace(repo, wt, head_sha, f"orq-review/{task.id}")
         try:
             out: dict = {"review_id": review_id, "base": base_sha[:12], "head": head_sha[:12], "author": author}
@@ -1004,6 +1019,7 @@ class Engine:
         base = self.git(repo, "rev-parse", plan.base)
         from orq import sandbox
         sandbox.hide(t.acceptance_dir for t in plan.tasks)
+        cloud.TRANSCRIPTS = Path(self.cfg["paths"]["state"]) / "runs" / run_id / "transcripts"
         self.state.update_run(run_id, status="running")
         for t in plan.tasks:
             self.state.set_task(run_id, t.id, "pending")
