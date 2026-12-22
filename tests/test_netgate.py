@@ -3,6 +3,7 @@ import copy
 import http.server
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -149,6 +150,31 @@ class NetworkOfTheAgents(unittest.TestCase):
             (self.wt / "acc").mkdir()
             a = verify.acceptance(self.wt, self.wt / "acc", f"cat {build}/bin && touch {build}/new")
             self.assertTrue(a.ok and (build / "new").exists(), a.output)
+
+    @unittest.skipUnless(shutil.which("cargo"), "needs cargo")
+    def test_a_compiled_test_reads_the_hidden_data_file(self):
+        """The path of the crate is compiled into the test, and here only a data file is hidden: cargo has no reason to
+        build again. The gate has built the crate first, as in a real round, and the check runs twice."""
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            wt, acc, shared, build = (Path(d) / x for x in ("wt", "acc", "shared", "build"))
+            for p in (wt / "src", acc, shared, build):
+                p.mkdir(parents=True)
+            (wt / "Cargo.toml").write_text('[package]\nname = "k"\nversion = "0.1.0"\nedition = "2021"\n')
+            (wt / "src/lib.rs").write_text('#[test]\nfn data() {\n    let p = concat!(env!("CARGO_MANIFEST_DIR"), '
+                                           '"/data.txt");\n    assert_eq!(std::fs::read_to_string(p).expect(p), '
+                                           '"hidden");\n}\n')
+            (wt / "data.txt").write_text("agent")
+            (acc / "data.txt").write_text("hidden")
+            rust = {"ro": ["~/.cargo", "~/.rustup"], "rw": [str(shared)], "env": {"CARGO_TARGET_DIR": str(shared)}}
+            for own, cmd in ((True, f"CARGO_TARGET_DIR={build} cargo test --offline"), (False, "cargo test --offline")):
+                sandbox.configure(rust | ({"acceptance_rw": [str(build)]} if own else {}))
+                gate = verify.gate(wt, ["cargo test --offline --no-run"])
+                self.assertTrue(gate.ok, gate.output)
+                for n in (1, 2):
+                    with self.subTest(own_build_directory=own, n=n):
+                        a = verify.acceptance(wt, acc, cmd)
+                        self.assertTrue(a.ok, a.output)
+            self.assertEqual((wt / "data.txt").read_text(), "agent")
 
     def test_the_agent_writes_its_conversation_in_the_folder_of_the_run(self):
         old, own = self.wt / "projects", self.wt / "run" / "claude"

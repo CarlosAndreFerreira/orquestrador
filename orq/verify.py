@@ -129,13 +129,15 @@ def could_not_run(command: str, status: str, output: str) -> tuple[bool, str]:
 
 
 def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool, ro: tuple = (),
-                network: bool = False, rw: tuple = ()) -> Check:
+                network: bool = False, rw: tuple = (), at: Path | None = None) -> Check:
+    """at: the path where the commands find cwd (sandbox only)."""
     outs = []
     for c in commands:
         cmd = ["bash", "-c", c]
         if sandboxed:
-            cmd = sandbox.wrap(cmd, rw=(cwd, *rw), ro=ro, no_network=not network, clean_env=True)
-        r = proc.run(cmd, cwd=cwd, timeout=timeout)
+            cmd = sandbox.wrap(cmd, rw=(cwd, *rw), ro=ro, no_network=not network, clean_env=True,
+                               instead=((at, cwd),) if at else ())
+        r = proc.run(cmd, cwd=at if sandboxed and at else cwd, timeout=timeout)
         outs.append(f"$ {c}\n{r.output.strip()}\n[{r.status}]")
         if not r.ok:
             cnr, missing = could_not_run(c, r.status, r.output) if r.status != "timeout" else (False, "")
@@ -155,18 +157,24 @@ def acceptance(worktree: Path, tests_dir: Path, command: str, timeout: float = 6
     Two traps of build caches shared with the worktree (seen 2026-12-07 with cargo):
     - The copy keeps file times, so cargo reuses test binaries the gate built in the worktree, and those have the
       worktree's path compiled in (env!("CARGO_MANIFEST_DIR")). The sandbox hides that path, so fixtures were "not
-      found". The worktree is therefore visible read-only.
+      found". The copy is therefore mounted at the worktree's path. (Until 2026-12-22 the worktree itself was visible
+      there, and a binary that was not built again read the agent's fixture, not the hidden one.)
     - A hidden file that replaces an existing one would keep its old time and could count as already built. Hidden
-      files are therefore copied with a new time."""
+      files are therefore copied with a new time.
+
+    With a build directory of their own (sandbox.acceptance_rw), the binaries in it come from an earlier copy, whose
+    path is gone. On 2026-12-22 the correct fix of 4 ruff tasks was refused for that. Every file then gets a new time,
+    so the workspace is built again at the path of this copy; its dependencies are not."""
+    own_build = bool(sandbox.EXTRA["acceptance_rw"])
     with tempfile.TemporaryDirectory(prefix="orq-acc-") as t:
         copy = Path(t) / "ws"
-        shutil.copytree(worktree, copy, symlinks=True,
+        shutil.copytree(worktree, copy, symlinks=True, copy_function=shutil.copy if own_build else shutil.copy2,
                         ignore=shutil.ignore_patterns(".git", "__pycache__", ".agent-memory"))
         shutil.copytree(tests_dir, copy, dirs_exist_ok=True, copy_function=shutil.copy)
         # sandbox.acceptance_rw is bound here and nowhere else: a build directory for the hidden tests, so that no
         # agent finds a compiled one in the build directory it shares with the gate.
-        return _run_checks([command], copy, timeout, sandboxed, ro=(worktree,), network=network,
-                           rw=sandbox.EXTRA["acceptance_rw"])
+        return _run_checks([command], copy, timeout, sandboxed, network=network, rw=sandbox.EXTRA["acceptance_rw"],
+                           at=Path(worktree).resolve())
 
 
 def acceptance_fails_on_base(repo: Path, base: str, tests_dir: Path, command: str, sandboxed: bool = True,
