@@ -14,6 +14,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -120,7 +121,9 @@ def _no_web_tools() -> list[str]:
 
 
 # The CLIs keep the conversations of every project in the directory that also holds their login. An agent works for one
-# project: it gets an empty directory in their place. What the CLI writes there is gone when it ends.
+# project: it gets an empty directory in their place. The call's own conversation is kept in TRANSCRIPTS, which the
+# engine sets to a directory of the run: it is the only record of the commands an advisor or a reviewer ran.
+TRANSCRIPTS: Path | None = None
 CLAUDE_PRIVATE = ("projects", "file-history", "paste-cache", "shell-snapshots", "child-logs", "backups", "sessions",
                   "history.jsonl")
 AGY_PRIVATE = ("brain", "conversations", "knowledge", "scratch")
@@ -137,7 +140,11 @@ def _wrap(cmd: list[str], rw: tuple, ro: tuple, sandboxed: bool, hosts: tuple = 
     if not sandboxed:
         return cmd
     agent = "agy" if cmd[0] == AGY else "claude"
-    return sandbox.wrap(cmd, rw=rw, ro=ro, gate=sandbox.agent_gate(hosts=hosts, bus=bus), hide=_private(agent))
+    kept = [p for p in _private(agent) if p.name in ("projects", "conversations")]
+    call = f"{time.strftime('%H%M%S')}.{agent}-{uuid.uuid4().hex[:6]}"
+    instead = tuple((p, TRANSCRIPTS / call / p.parent.name.lstrip(".")) for p in kept) if TRANSCRIPTS else ()
+    return sandbox.wrap(cmd, rw=rw, ro=ro, gate=sandbox.agent_gate(hosts=hosts, bus=bus), hide=_private(agent),
+                        instead=instead)
 
 
 def _parse(out: str, seconds: float) -> CloudResult:

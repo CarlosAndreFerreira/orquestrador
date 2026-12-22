@@ -315,7 +315,7 @@ detached process, so it continues when the Claude session ends.
   `sandbox.acceptance_rw`, which no agent sees, and make the acceptance command build in it (for cargo:
   `CARGO_TARGET_DIR=...`).
 - **Claude and agy do not see your other conversations.** Both keep them next to their login, so the sandbox puts
-  empty directories in their place. A consequence: orq's own calls leave no transcript in `~/.claude/projects`.
+  empty directories in their place. The conversations of a run are in its own folder, `runs/<run>/transcripts`.
 - **Limit:** agents keep the environment orq was started with, because their CLIs read provider settings from
   it. A key exported there (for example `OPENROUTER_API_KEY`) is visible to the commands an agent runs, and the
   agent has the network unless `sandbox.network = "model"`. Prefer the key file, which the sandbox hides.

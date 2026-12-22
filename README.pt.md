@@ -328,8 +328,8 @@ execução é um processo independente, por isso continua quando a sessão do Cl
   com `sandbox.acceptance_rw`, que nenhum agente vê, e faz o comando de aceitação compilar nela (no cargo:
   `CARGO_TARGET_DIR=...`).
 - **O Claude e o agy não veem as tuas outras conversas.** Os dois guardam-nas ao lado do login, por isso o sandbox
-  põe pastas vazias no lugar delas. Uma consequência: as chamadas do orq não deixam transcrição em
-  `~/.claude/projects`.
+  põe pastas vazias no lugar delas. As conversas de uma run ficam na pasta dela,
+  `runs/<run>/transcripts`.
 - **Limite:** com `sandbox.enabled = false`, um servidor OpenCode privado não morre quando o worker morre
   (é o `--die-with-parent` do bwrap que os liga). Se um worker falhar nesse modo, corre `orq abort <run>`: também marca como `aborted` as tarefas da run que não terminaram.
 - **Ferramentas de compilação:** acrescenta em `[sandbox]` o que as verificações precisam. Por exemplo,

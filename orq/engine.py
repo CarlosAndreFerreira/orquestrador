@@ -964,6 +964,7 @@ class Engine:
         base_sha, head_sha = (self.git(repo, "rev-parse", "--verify", f"{r}^{{commit}}") for r in (base, head))
         review_id = "review-" + time.strftime("%Y%m%d-%H%M%S")
         wt = Path(self.cfg["paths"]["state"]) / "reviews" / review_id
+        cloud.TRANSCRIPTS = wt.with_name(f"{review_id}.transcripts")
         self.workspace(repo, wt, head_sha, f"orq-review/{task.id}")
         try:
             out: dict = {"review_id": review_id, "base": base_sha[:12], "head": head_sha[:12], "author": author}
@@ -1018,6 +1019,7 @@ class Engine:
         base = self.git(repo, "rev-parse", plan.base)
         from orq import sandbox
         sandbox.hide(t.acceptance_dir for t in plan.tasks)
+        cloud.TRANSCRIPTS = Path(self.cfg["paths"]["state"]) / "runs" / run_id / "transcripts"
         self.state.update_run(run_id, status="running")
         for t in plan.tasks:
             self.state.set_task(run_id, t.id, "pending")

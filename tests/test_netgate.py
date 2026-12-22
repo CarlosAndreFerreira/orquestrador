@@ -150,6 +150,16 @@ class NetworkOfTheAgents(unittest.TestCase):
             a = verify.acceptance(self.wt, self.wt / "acc", f"cat {build}/bin && touch {build}/new")
             self.assertTrue(a.ok and (build / "new").exists(), a.output)
 
+    def test_the_agent_writes_its_conversation_in_the_folder_of_the_run(self):
+        old, own = self.wt / "projects", self.wt / "run" / "claude"
+        old.mkdir()
+        (old / "other-project").write_text("private")
+        cmd = ["sh", "-c", f"ls {old}; echo mine > {old}/new"]
+        r = proc.run(sandbox.wrap(cmd, rw=(self.wt,), hide=(old,), instead=((old, own),)), cwd=self.wt, timeout=20)
+        self.assertEqual((r.status, r.output.strip()), ("exit:0", ""))
+        self.assertEqual((own / "new").read_text(), "mine\n")
+        self.assertFalse((old / "new").exists())
+
     def test_a_closed_workspace_has_no_later_commit(self):
         from orq.engine import Engine
         repo = self.wt / "repo"

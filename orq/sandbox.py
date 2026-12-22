@@ -150,9 +150,10 @@ def _through(gate: Gate, args: list[str], cmd: list[str]) -> list[str]:
 
 
 def wrap(cmd: list[str], rw: tuple = (), ro: tuple = (), no_network: bool = False,
-         clean_env: bool = False, gate: Gate = Gate(), hide: tuple = ()) -> list[str]:
+         clean_env: bool = False, gate: Gate = Gate(), hide: tuple = (), instead: tuple = ()) -> list[str]:
     """clean_env marks a check (gate, acceptance, probe); every other command is an agent, and only agents get the
-    masks: `sandbox.mask` and `hide` (parts of `rw` this one agent has no need to read)."""
+    masks: `sandbox.mask` and `hide` (parts of `rw` this one agent has no need to read).
+    instead: (path, directory) pairs; the agent sees and writes that directory in the place of the path."""
     if not available():
         raise RuntimeError("bubblewrap (bwrap) is required for sandboxed agents; install it or set sandbox=false")
     home = Path.home()
@@ -183,6 +184,10 @@ def wrap(cmd: list[str], rw: tuple = (), ro: tuple = (), no_network: bool = Fals
     for p in () if clean_env else (*EXTRA["mask"], *hide):      # after the binds: hides a part of what they show
         if p.exists():
             args += ["--tmpfs", str(p)] if p.is_dir() else ["--ro-bind", "/dev/null", str(p)]
+    for p, own in instead:
+        if p.exists():
+            own.mkdir(parents=True, exist_ok=True)
+            args += ["--bind", str(own), str(p)]
     for k, v in (EXTRA["env"] | lane_env).items():
         args += ["--setenv", k, v]
     args += ["--setenv", "HOME", str(home)]
