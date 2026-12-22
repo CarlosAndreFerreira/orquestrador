@@ -207,11 +207,17 @@ O código está em `code/closed.py`. O `common.py` e o `run_f5.py` não mudam.
 dessa tarefa** voltam a correr. A corrida anterior fica guardada e o relatório conta-a. Uma tentativa sem resultado
 fica registada e não muda nada.
 
+**O servidor do modelo é só do estudo.** Cada corrida espera até nenhum outro programa o usar, e no fim lê o registo do
+servidor. Se outro programa o usou entretanto, a corrida fica guardada à parte (`*.shared.jsonl`) e repete-se. Num
+ensaio de 2026-12-22 outra experiência baixou o modelo de cerca de 55 para menos de 1 token por segundo, e três voltas
+foram cortadas sem nenhuma edição. O registo distingue os programas pelo endereço do pedido: um que use o mesmo que os
+agentes (`/v1/chat/completions`) não é detetado durante a corrida, só antes dela.
+
 ### O orq em teste muda
 
-O `LADDER_ORQ` passa a `~/AI_PROJECTS/orquestrador-ladder2`, no ramo `executor-network`. Além do sandbox, traz tudo o
-que entrou no orq desde o `772ac57` (um comando que não pôde correr já não conta como prova, e o Claude instalado na
-HOME). Com a rede fechada, o `agy` deixa de ser o advisor de reserva e de rever código, porque a pesquisa dele corre na
+O `LADDER_ORQ` passa a `~/AI_PROJECTS/orquestrador-ladder2`, no `main` depois do PR 31 (`a1e46df`). Além do sandbox, traz tudo o
+que entrou no orq desde o `772ac57` (um comando que não pôde correr já não conta como prova, um alvo de teste do cargo que
+não existe também não, e o Claude instalado na HOME). Com a rede fechada, o `agy` deixa de ser o advisor de reserva e de rever código, porque a pesquisa dele corre na
 Google. Continua a ler os testes escondidos, o que não chega ao executor. As revisões passam para o Claude, e um patch
 escrito pelo Sonnet fica sem revisor de outra família; o juiz avalia-o na mesma. **Os tokens do Claude no L sobem um
 pouco por isso** e a contagem separa-os por tipo de chamada.

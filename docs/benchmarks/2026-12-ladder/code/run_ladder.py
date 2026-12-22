@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import os
 import random
+import re
 import subprocess
 import sys
 import time
@@ -108,6 +109,47 @@ def run_one(arm: str, tid: str, prefix: str) -> dict:
     return row | {"leak": closed.scan(arm, tid, row)}
 
 
+def model_log(since: float, until: float) -> tuple[int, int]:
+    """(requests of an agent, requests of another program) that the model server ended between two times. Agents use
+    only /v1/chat/completions, so a second program on that same path is not seen here."""
+    r = subprocess.run(["journalctl", "-u", "ollama", "--since", f"@{int(since)}", "--until", f"@{int(until) + 1}",
+                        "--no-pager", "-o", "cat"], capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"cannot read the log of the model server: {r.stderr[-200:]}")
+    paths = re.findall(r'\[GIN\].*POST\s+"([^"]+)"', r.stdout)
+    ours = paths.count("/v1/chat/completions")
+    return ours, sum(p.startswith(("/api/chat", "/api/generate", "/api/embed", "/v1/")) for p in paths) - ours
+
+
+def wait_for_model() -> None:
+    """A run starts only when no other program uses the model. A request still open is not in the log: look for its
+    connection too."""
+    while True:
+        r = subprocess.run(["ss", "-Htn", "state", "established", "dport = :11434"], capture_output=True, text=True,
+                           check=True)
+        if not r.stdout.strip() and not model_log(time.time() - 120, time.time())[1]:
+            return
+        print(f"[{time.strftime('%H:%M:%S')}] another program uses the model server; waiting", flush=True)
+        time.sleep(60)
+
+
+def run_alone(arm: str, tid: str, prefix: str, res: Path) -> dict:
+    """A run that shared the model server is kept in its own file and runs again: with less than 1 token/s an agent is
+    stopped for having made no edit, and that is not the model's failure."""
+    for n in range(1, 4):
+        wait_for_model()
+        t0 = time.time()
+        row = run_one(arm, tid, prefix if n == 1 else f"{prefix}{n}") | {"orq": orq_head()}
+        ours, others = model_log(t0, time.time())
+        if not ours:
+            raise SystemExit("the log of the model server shows no request of this run: sharing cannot be checked")
+        if not others:
+            return row
+        print(f"    shared the model with {others} requests of another program; runs again", flush=True)
+        f5.append_row(res.with_name(f"{res.stem}.shared.jsonl"), row | {"others": others})
+    raise SystemExit(f"{arm} {tid}: shared the model server 3 times; stop the other program")
+
+
 def run_all(ids: list[str], res: Path, prefix: str, dry: bool) -> None:
     done = {(r["arm"], r["task"]) for r in f5.load_rows(res)}
     for tid in ids:
@@ -120,7 +162,7 @@ def run_all(ids: list[str], res: Path, prefix: str, dry: bool) -> None:
                 print(f"would run {arm} {tid}")
                 continue
             print(f"[{time.strftime('%H:%M:%S')}] {arm} {tid}", flush=True)
-            row = run_one(arm, tid, prefix) | {"orq": orq_head()}
+            row = run_alone(arm, tid, prefix, res)
             f5.append_row(res, row)
             print("   ", {k: row.get(k) for k in ("resolved", "seconds", "rounds", "orq_status", "leak")}, flush=True)
 
