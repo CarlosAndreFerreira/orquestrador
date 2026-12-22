@@ -31,7 +31,8 @@ class Check:
     # shell's "command not found" for one of the command's own programs). That is not a failure of the code
     # either. On 2026-12-19, cargo was missing from the PATH of runs started as systemd units, and most of F6's
     # probes printed "cargo: comando não encontrado" and were counted as confirmed rejections (erratum: PR #23).
-    # `missing` names the program when the output does.
+    # `missing` names the program when the output does. A cargo test target that does not exist counts too: cargo
+    # exits 101, as it does for a failing test, but it ran none.
     could_not_run: bool = False
     missing: str = ""
 
@@ -41,6 +42,10 @@ class Check:
 # found". Anchored on the shell's prefix, so a test that prints such text by itself does not match.
 _NOT_FOUND_RE = re.compile(r"^(?:ba)?sh: (?:(?:line|linha) \d+: |\d+: )?(\S+): "
                            r"(?:command not found|comando não encontrado|not found)\s*$", re.M)
+# Cargo's own line for a `--test` it does not know: "error: no test target named `x`." (older) or "... in default-run
+# packages", and "no test target matches pattern `x*`". F9: two hidden tests for a crate with `autotests = false`
+# never ran on any commit, and that passed the "must fail on base" control as if they had failed.
+_NO_TARGET_RE = re.compile(r"^error: no test target (?:named|matches pattern) `([^`\n]+)`", re.M)
 # Programs that run the next word as the program: `timeout 600 cargo test` runs cargo.
 _WRAPPERS = {"timeout", "env", "nice", "nohup", "exec", "command", "time", "stdbuf", "ionice"}
 _SHELL_WORDS = {"if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in",
@@ -88,16 +93,39 @@ def programs(command: str, until_path_changes: bool = False) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def missing_test_target(command: str, output: str) -> str:
+    """The test target cargo did not find, or "". Only one the command itself asks for with `--test`: a test that
+    prints cargo's message is not cargo saying it."""
+    if "cargo" not in programs(command):
+        return ""
+    for m in _NO_TARGET_RE.finditer(output):
+        if re.search(rf"--test[= ]\s*['\"]?{re.escape(m.group(1))}(?![\w*-])", command):
+            return m.group(1)
+    return ""
+
+
+def _target_of_a_new_crate(target: str, tests_dir: Path, base: Path) -> bool:
+    """Whether the hidden file of a test target belongs to a crate that the base commit does not have. Then the task
+    is to write the crate, and cargo not knowing the target is how these tests must fail there."""
+    files = [*tests_dir.rglob(f"tests/{target}.rs"), *tests_dir.rglob(f"tests/{target}/main.rs")]
+    crates = [f.parents[1 if f.name == f"{target}.rs" else 2].relative_to(tests_dir) for f in files]
+    return bool(crates) and not any((root / c / "Cargo.toml").exists() for c in crates for root in (base, tests_dir))
+
+
 def could_not_run(command: str, status: str, output: str) -> tuple[bool, str]:
     """(True, program) when a check's command did not run rather than ran and failed. Exit 126 (found, not
     executable) and 127 (not found) are what the shell returns for that. The shell's not-found line also counts,
-    but only for a program the command itself names: a pipe (`cargo test | tail`) or `|| exit 1` hides the 127."""
+    but only for a program the command itself names: a pipe (`cargo test | tail`) or `|| exit 1` hides the 127.
+    Third, a `--test` target that cargo does not know: the program ran and no test did."""
     said = [m.group(1) for m in _NOT_FOUND_RE.finditer(output)]
     own = programs(command)
     named = next((p for p in said if p in own), "")
     if status in ("exit:126", "exit:127") or status.startswith("error:"):
         return True, named or (said[0] if said else (own[0] if own else ""))
-    return (True, named) if named else (False, "")
+    if named:
+        return True, named
+    target = missing_test_target(command, output)
+    return (True, f"cargo test target `{target}`") if target else (False, "")
 
 
 def _run_checks(commands: list[str], cwd: Path, timeout: float, sandboxed: bool, ro: tuple = (),
@@ -146,6 +174,9 @@ def acceptance_fails_on_base(repo: Path, base: str, tests_dir: Path, command: st
                        check=True, capture_output=True)
         try:
             r = acceptance(wt, tests_dir, command, sandboxed=sandboxed, network=network)
+            target = missing_test_target(command, r.output) if r.could_not_run else ""
+            if target and _target_of_a_new_crate(target, Path(tests_dir), wt):
+                return Check(True, r.output)
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt)], capture_output=True)
     if r.could_not_run:

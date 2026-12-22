@@ -73,7 +73,7 @@ plan.json ──▶ orq (máquina de estados, SQLite)
     provado, por isso informa uma pessoa em vez de decidir.
   - `block`: uma tarefa INVALID acaba em `needs_human` antes de gastar uma volta.
   - `never`: não se pergunta a ninguém, e nada dos testes escondidos sai da máquina.
-- **Um comando que não chegou a correr não é prova.** Uma sonda ou um teste escondido que sai com 126/127 ou em que a shell diz "comando não encontrado" para o seu próprio programa nunca rejeita um patch nem passa o controlo da base: a tarefa vai para `needs_human` (evento de sonda `could_not_run`, etapa `acceptance_could_not_run`), e o `orq run` (e o `orq doctor --plan`) verifica primeiro que cada programa do gate e da aceitação existe dentro da sandbox, com o PATH da sandbox, e, se não existir, interrompe-se e indica o programa e esse PATH.
+- **Um comando que não chegou a correr não é prova.** Uma sonda ou um teste escondido que sai com 126/127 ou em que a shell diz "comando não encontrado" para o seu próprio programa, ou que pede ao cargo um alvo de teste que não existe, nunca rejeita um patch nem passa o controlo da base: a tarefa vai para `needs_human` (evento de sonda `could_not_run`, etapa `acceptance_could_not_run`), e o `orq run` (e o `orq doctor --plan`) verifica primeiro que cada programa do gate e da aceitação existe dentro da sandbox, com o PATH da sandbox, e, se não existir, interrompe-se e indica o programa e esse PATH.
 - **O que o executor recebe quando os testes escondidos falham:** só os nomes dos testes que falharam, nunca
   as asserções nem os valores esperados.
   - Lê a saída do unittest, do pytest e do `cargo test`.
