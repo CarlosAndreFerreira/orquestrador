@@ -307,9 +307,9 @@ detached process, so it continues when the Claude session ends.
     the hidden tests, because what it says about them does not reach the executor.
 
   **Use `"model"` for any benchmark on public repositories.** In F5 the agents saw the maintainers' fix in 39 of 190
-  runs ([erratum](docs/benchmarks/2026-12-e2e/README.md#erratum-2026-12-21-the-agents-could-fetch-the-fix)). It
-  is not enough by itself: later releases in a package cache hold the fix too (`sandbox.mask`), as do later
-  commits left in the clone.
+  runs ([erratum](docs/benchmarks/2026-12-e2e/README.md#erratum-2026-12-21-the-agents-could-fetch-the-fix)). In
+  this mode the agent's clone also holds no commit later than the base. That is not enough by itself: a package
+  cache can hold later releases with the fix. Hide them with `sandbox.mask`.
 - **A build directory in `sandbox.rw` is shared by the executor and the checks.** After a hidden test is compiled
   there, an executor can read the test's binary. Give the hidden tests their own directory with
   `sandbox.acceptance_rw`, which no agent sees, and make the acceptance command build in it (for cargo:

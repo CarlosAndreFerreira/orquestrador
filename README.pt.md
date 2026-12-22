@@ -320,9 +320,9 @@ execução é um processo independente, por isso continua quando a sessão do Cl
 
   **Usa `"model"` em qualquer benchmark com repositórios públicos.** Na F5, os agentes viram a correção oficial em 39
   das 190 corridas
-  ([errata](docs/benchmarks/2026-12-e2e/README.md#erratum-2026-12-21-the-agents-could-fetch-the-fix)). Sozinho não
-  chega: as versões posteriores numa cache de pacotes também têm a correção (`sandbox.mask`), tal como os commits
-  posteriores que fiquem no clone.
+  ([errata](docs/benchmarks/2026-12-e2e/README.md#erratum-2026-12-21-the-agents-could-fetch-the-fix)). Neste
+  modo, o clone do agente também não tem commits posteriores à base. Sozinho não chega: uma cache de pacotes pode ter
+  versões posteriores com a correção. Esconde-as com `sandbox.mask`.
 - **Uma pasta de compilação em `sandbox.rw` é partilhada pelo executor e pelas verificações.** Depois de um teste
   escondido ser compilado lá, um executor pode ler o binário do teste. Dá aos testes escondidos uma pasta própria
   com `sandbox.acceptance_rw`, que nenhum agente vê, e faz o comando de aceitação compilar nela (no cargo:
