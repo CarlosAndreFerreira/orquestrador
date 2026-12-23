@@ -1,3 +1,5 @@
+![orq: a ladder that goes up to a cloud, beside work branches where only the checked one is merged](docs/images/header.svg)
+
 # orq: local-first coding orchestrator
 
 [Português](README.pt.md)
