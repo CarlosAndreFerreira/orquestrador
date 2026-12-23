@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from test_units import git_repo
 
-from orq import cloud, config, sandbox
+from orq import cloud, config, sandbox, stats
 from orq import plan as plan_mod
 from orq.cloud import CloudResult
 from orq.engine import Engine
@@ -58,7 +58,7 @@ class EngineTest(unittest.TestCase):
         import orq.proc as p
         p.run = self._run
 
-    def run_with(self, local_behaviour, review="APPROVE", cloud_safe=True):
+    def run_with(self, local_behaviour, review="APPROVE", cloud_safe=True, status="exit:0"):
         tmp = Path(tempfile.mkdtemp(prefix="orq-e-"))
         repo, pf, cfg = setup(tmp)
         st = State(tmp / "state" / "orq.db")
@@ -72,7 +72,7 @@ class EngineTest(unittest.TestCase):
             calls.append((model, "hint" in prompt.lower() or "senior reviewer" in prompt.lower()))
             local_behaviour(model, wt, len(calls))
             st.event("local_round", run_id, task.id, "opencode", model, 100, 10, 1.0, "exit:0", safe=True)
-            return "exit:0", True
+            return status, True
 
         def fake_ask(agent, prompt, schema, model, cwd, read_only_tools, sandboxed=True, effort=""):
             if schema is cloud.ACCEPTANCE_SCHEMA:   # the hidden tests are checked before round 1
@@ -102,6 +102,19 @@ class EngineTest(unittest.TestCase):
         finally:
             cloud.ask_json, cloud.execute = orig
         return res, calls, st, repo
+
+    def test_a_failed_round_cut_at_the_context_limit_has_its_own_outcome(self):
+        def beh(model, wt, n):       # round 1: wrong, round 2: right, both with a cut request
+            (wt / "m.py").write_text(f"def f():\n    return {3 if n == 1 else 2}\n")
+        res, calls, st, repo = self.run_with(beh, status="context_limit:exit:0")
+        self.assertEqual(res, {"t1": "passed"})
+        rounds = [(e["outcome"], json.loads(e["detail"])) for e in st.events("r1") if e["kind"] == "round"]
+        self.assertEqual([(o, d["check"]) for o, d in rounds], [("context_limit", "acceptance"), ("passed", "passed")])
+        self.assertIn("an answer was cut because the context was full", self.prompts[1])
+        self.assertIn("Hidden acceptance tests failed", self.prompts[1])     # the check's feedback is kept
+        self.assertNotIn("exited with", self.prompts[1])
+        s = stats.summarize(stats.rounds(st.all_events(stats.KINDS)), st.all_tasks())
+        self.assertEqual(s["context_limit_rounds"], 1)
 
     def test_escalates_to_backup_and_commits(self):
         def beh(model, wt, n):
@@ -136,7 +149,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual([r["repeated"] for r in rounds], [False, True, True, False])
         self.assertEqual([r["with_hint"] for r in rounds], [False, False, True, False])
         first = rounds[0]
-        self.assertEqual(first["v"], 1)
+        self.assertEqual(first["v"], 2)
         self.assertEqual((first["criteria"], first["gate"], first["acceptance"]), (1, 1, True))
         self.assertEqual((first["diff_files"], first["languages"]), (1, [".py"]))
         self.assertGreater(first["check_seconds"], 0)       # the fake executor itself takes no time
@@ -145,7 +158,7 @@ class EngineTest(unittest.TestCase):
         d = json.loads(end[0]["detail"])
         # 3 cloud calls: the acceptance review before round 1, the advisor, and the review of the result.
         self.assertEqual((end[0]["outcome"], d["rounds"], d["cloud_calls"]), ("passed", 4, 3))
-        self.assertEqual(d["v"], 1)
+        self.assertEqual(d["v"], 2)
         self.assertEqual((d["escalated"], d["review"]), (True, "approved"))
         self.assertEqual([r["review"] for r in rounds], ["", "", "", "approved"])
 
@@ -518,7 +531,6 @@ class EngineTest(unittest.TestCase):
         self.assertIn(self.NO_HELPER, self.prompts[1])
         self.assertEqual(st.tasks("r1")[0]["detail"]["review"], "approved")
         # The first round passed the checks but was rejected: the log must not count it as a success.
-        from orq import stats
         rs = stats.rounds(st.events("r1"))
         self.assertEqual([(r["outcome"], r["review"]) for r in rs], [("passed", "rejected"), ("passed", "approved")])
         self.assertEqual([stats.success(r) for r in rs], [False, True])
@@ -757,6 +769,8 @@ class LocalHarnessDispatchTest(unittest.TestCase):
                 yield 0
             def ensure(self, _model, wait_s=0, slot=None):
                 pass
+            def load(self, _model):
+                return 32768                 # the server gives less than executor.context_limit
             def learn(self, _model):
                 pass
             def release_idle(self, keep=frozenset()):
@@ -768,10 +782,13 @@ class LocalHarnessDispatchTest(unittest.TestCase):
         seen = []
         orig_pi_run = eng_mod.pi.run_round
 
-        def fake_pi_run(root, model, wt, prompt, title, timeout, detector=None, **_kw):
+        told = []
+
+        def fake_pi_run(root, model, wt, prompt, title, timeout, detector=None, **kw):
             seen.append(("pi", model, detector.first_edit_s))
+            told.append(kw["context_limit"])
             return Round(title=title, model=model, status="exit:0", seconds=1.2,
-                         tokens={"input": 50, "output": 10}, quiet=True)
+                         tokens={"input": 50, "output": 10}, quiet=True, context_cuts=2)
 
         eng_mod.pi.run_round = fake_pi_run
         try:
@@ -781,16 +798,19 @@ class LocalHarnessDispatchTest(unittest.TestCase):
         finally:
             eng_mod.pi.run_round = orig_pi_run
 
-        self.assertEqual((status, safe), ("exit:0", True))
+        self.assertEqual((status, safe), ("context_limit:exit:0", True))
         self.assertEqual(seen, [("pi", "qwen4:35b-a3b", 420)])
         evs = [e for e in st.events("r1") if e["kind"] == "local_round"]
         self.assertEqual(evs[0]["agent"], "pi")
+        self.assertEqual((evs[0]["outcome"], json.loads(evs[0]["detail"])["context_cuts"]), ("exit:0", 2))
+        ctx = [(e["outcome"], json.loads(e["detail"])) for e in st.events("r1") if e["kind"] == "context"]
+        self.assertEqual(ctx, [("lower", {"asked": 131072, "real": 32768})])
 
         cfg_oc = copy.deepcopy(cfg)
         cfg_oc["executor"]["harness"] = "opencode"
         orig_srv, orig_oc_run = eng_mod.OcServer, eng_mod.run_round
         class FakeSrv:
-            def __init__(self, *a, **kw): pass
+            def __init__(self, *a, **kw): told.append(kw["context_limit"])
             def start(self): seen.append(("oc_start",))
             def stop(self): seen.append(("oc_stop",))
         eng_mod.OcServer = FakeSrv
@@ -807,6 +827,28 @@ class LocalHarnessDispatchTest(unittest.TestCase):
         self.assertEqual(seen[1:], [("oc_start",), ("opencode", "qwen4:35b-a3b", 420), ("oc_stop",)])
         evs2 = [e for e in st.events("r1") if e["kind"] == "local_round"]
         self.assertEqual(evs2[1]["agent"], "opencode")
+        self.assertEqual(told, [32768, 32768])
+
+    def test_the_context_told_to_the_harness(self):
+        tmp = Path(tempfile.mkdtemp(prefix="orq-ctx-"))
+        repo, pf, cfg = setup(tmp)
+        st = State(tmp / "state" / "orq.db")
+        task = plan_mod.load(pf, repo).tasks[0]
+
+        class Mem:
+            answer = 0
+            def load(self, _model):
+                if isinstance(self.answer, Exception):
+                    raise self.answer
+                return self.answer
+
+        eng = Engine(cfg, st, mem=Mem())
+        for answer, want in ((32768, 32768), (131072, 131072), (262144, 131072),   # never above the setting
+                             (0, 131072), (OSError("connection refused"), 131072)):
+            eng.mem.answer = answer
+            self.assertEqual(eng.real_context("r1", task, "m"), want)
+        evs = [(e["outcome"], json.loads(e["detail"]).get("error")) for e in st.events("r1")]
+        self.assertEqual(evs, [("lower", None), ("unknown", ""), ("unknown", "connection refused")])
 
 
 if __name__ == "__main__":

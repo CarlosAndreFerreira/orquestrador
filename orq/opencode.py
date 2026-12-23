@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import subprocess
 import time
@@ -111,6 +112,17 @@ class OcServer:
     def messages(self, session_id: str) -> list[dict]:
         return self.api("GET", f"/api/session/{session_id}/message").get("data", [])
 
+    def all_messages(self, session_id: str, page: int = 200) -> list[dict]:
+        """Every message of a session, newest first. `messages` gets one page only: the newest 50."""
+        out, query = [], f"?limit={page}"       # 200 is the most OpenCode 2.6.7 accepts
+        while True:
+            r = self.api("GET", f"/api/session/{session_id}/message{query}")
+            data, after = r.get("data", []), (r.get("cursor") or {}).get("next")
+            out += data
+            if len(data) < page or not after:
+                return out
+            query = f"?limit={page}&cursor={after}"
+
     def interrupt(self, session_id: str) -> None:
         self.api("POST", f"/api/session/{session_id}/interrupt")
 
@@ -138,6 +150,34 @@ def tool_calls(messages: list[dict]) -> list[str]:
                 inp = (part.get("state") or {}).get("input", part.get("input"))
                 sigs.append(f"{part.get('name')}:{json.dumps(inp, sort_keys=True)[:500]}")
     return sigs
+
+
+# Ollama's 400 for a prompt that does not fit, as llama.cpp words it and as Ollama did before.
+_OVERFLOW_RE = re.compile(r"exceeds the available context size|prompt too long; exceeded", re.I)
+
+
+def cut_at_context(finish: str | None, output: int, error: str | None, output_limit: int) -> bool:
+    """Was this model request cut at the context limit?
+
+    Ollama ends an answer with "length" for two reasons only: the request's max_tokens, or no room left in the
+    context. The harness asks for `output_limit`, or for less when the context has no room for that. So "length"
+    with fewer output tokens than `output_limit` is the context, whichever of the two stopped it. The total is not
+    used as the signal: it equals the context only when the harness believes in a larger one (F8, 2026-12-23).
+    A prompt that does not fit at all is refused with an error."""
+    if finish == "length":
+        return int(output) < output_limit
+    return finish == "error" and bool(_OVERFLOW_RE.search(str(error or "")))
+
+
+def context_cuts(messages: list[dict], output_limit: int) -> int:
+    """How many requests of a session were cut at the context limit. OpenCode removes a refused prompt from the
+    session when it recovers from it, so those are not counted."""
+    n = 0
+    for m in messages:
+        t = m.get("tokens") or {}
+        n += cut_at_context(m.get("finish"), (t.get("output") or 0) + (t.get("reasoning") or 0),
+                            (m.get("error") or {}).get("message"), output_limit)
+    return n
 
 
 class LoopDetector:
@@ -181,6 +221,7 @@ class Round:
     quiet: bool = False
     group_left: bool = False
     notes: list = field(default_factory=list)
+    context_cuts: int = 0          # requests cut at the model's context limit
 
     @property
     def safe(self) -> bool:
@@ -243,4 +284,8 @@ def run_round(server: OcServer, model: str, cwd: Path, prompt: str, title: str, 
         t = s.get("tokens") or {}
         rnd.tokens = {"input": t.get("input", 0), "output": t.get("output", 0),
                       "cache_read": (t.get("cache") or {}).get("read", 0)}
+        try:
+            rnd.context_cuts = context_cuts(server.all_messages(mine[0]["id"]), server.output_limit)
+        except Exception as e:      # the round is over: not knowing this must not lose its result
+            rnd.notes.append(f"context cuts unknown: {e}"[:300])
     return rnd

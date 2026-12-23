@@ -292,8 +292,10 @@ O `doctor` verifica as ferramentas, os modelos configurados no Ollama, o sandbox
    aconteceu depois de uma falha repetida (o mesmo modelo outra vez ou outro), e os resultados das tarefas.
    Contagens, não taxas. Uma volta que passou as verificações, mas cuja alteração um revisor rejeitou com
    uma sonda confirmada, não conta como passada. Cada volta do executor fica registada como evento `round`, com as características da
-   tarefa, o tamanho do diff, os testes que falham e se a falha repetiu a anterior; cada tarefa acaba com um
-   evento `task_end` (resultado, voltas, chamadas à nuvem). São os dados para futuras regras de decisão. Os
+   tarefa, o tamanho do diff, os testes que falham e se a falha repetiu a anterior. Uma volta falhada em que uma
+   resposta foi cortada por o contexto do modelo estar cheio tem o resultado `context_limit`, e não o nome da
+   verificação que falhou (esse fica em `check`): veja o `OLLAMA_CONTEXT_LENGTH` do servidor, o `num_ctx` da etiqueta do modelo ou
+   o tamanho da tarefa antes de culpar o modelo. Cada tarefa acaba com um evento `task_end` (resultado, voltas, chamadas à nuvem). São os dados para futuras regras de decisão. Os
    runs anteriores a este registo são reconstruídos a partir dos eventos de volta e de verificação, só com o
    modelo e o resultado.
 

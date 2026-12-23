@@ -24,7 +24,8 @@ DEFAULTS: dict = {
         "backup2": "gemma4:26b-a4b",
         # qwen4 reasons longer: it hit 600 s on a small F1 task; its longest F2 round was 470 s.
         "round_timeout": 900,
-        # Passed into the isolated harness config per model (prevents output truncation).
+        # Passed into the isolated harness config per model (prevents output truncation). context_limit is an upper
+        # limit: a model that Ollama loads with less gets the real value (engine.real_context).
         "context_limit": 131072,
         "output_limit": 16384,
     },

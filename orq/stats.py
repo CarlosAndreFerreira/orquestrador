@@ -85,7 +85,8 @@ def summarize(rs: list[dict], tasks: list[dict]) -> dict:
         k = "same_model" if prev["model"] == cur["model"] else "other_model"
         after[k]["tried"] += 1
         after[k]["passed"] += success(cur)
-    return {"rounds": len(rs), "legacy_rounds": sum(bool(r["legacy"]) for r in rs),
+    return {"rounds": len(rs), "context_limit_rounds": sum(r["outcome"] == "context_limit" for r in rs),
+            "legacy_rounds": sum(bool(r["legacy"]) for r in rs),
             "tasks": len({(r["run"], r["task"]) for r in rs}), "by_model": by_model, "after_repeat": after,
             "task_outcomes": dict(Counter(t["status"] for t in tasks))}
 

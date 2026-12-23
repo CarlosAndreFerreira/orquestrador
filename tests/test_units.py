@@ -217,11 +217,20 @@ class AbortTest(unittest.TestCase):
 
 
 class FakeOllama:
-    def __init__(self, loaded, files):
+    def __init__(self, loaded, files, server_context=131072):
         self._loaded, self.files, self.unloaded = dict(loaded), files, []
+        self.server_context = server_context
+        self.contexts = dict.fromkeys(loaded, server_context)
 
     def loaded(self):
         return dict(self._loaded)
+
+    def ps(self):
+        return {m: (size, self.contexts.get(m, self.server_context)) for m, size in self._loaded.items()}
+
+    def load(self, m):                      # as Ollama does for /v1 and for a request without options
+        self._loaded.setdefault(m, self.files[m])
+        self.contexts[m] = self.server_context
 
     def file_size(self, m):
         return self.files[m]
@@ -272,6 +281,45 @@ class MemoryTest(unittest.TestCase):
         m, o = self.mm({"a": 23 * GIB}, 100)
         m.learn("a")
         self.assertEqual(m.need("a"), 23 * GIB)
+
+    def test_a_size_learned_at_a_smaller_context_is_not_used_for_a_larger_one(self):
+        m, o = self.mm({"a": 21 * GIB}, 100)
+        o.contexts["a"] = 32768
+        m.learn("a")
+        self.assertEqual(m._load()["sizes"], {"a@32768": 21 * GIB})
+        self.assertEqual(m.need("a"), 29 * GIB)      # the estimate for 131072, as before any load
+        o._loaded["a"] = 31 * GIB
+        m.learn("a")                                 # more than the estimate, still at 32768: a lower bound
+        self.assertEqual(m.need("a"), 31 * GIB)
+        o._loaded["a"], o.contexts["a"] = 24 * GIB, 131072
+        m.learn("a")
+        self.assertEqual(m.need("a"), 24 * GIB)
+        m.context = 65536                            # a size learned at a larger context is enough
+        self.assertEqual(m.need("a"), 24 * GIB)
+
+    def test_sizes_without_a_context_are_ignored(self):
+        m, _ = self.mm({}, 100)
+        m._save({"sizes": {"a": 1 * GIB, "a:x@32768": 2 * GIB}, "owned": {}})   # an old key and another model
+        self.assertEqual(m.need("a"), 29 * GIB)
+
+    def test_load_returns_the_context_of_the_server_not_of_another_program(self):
+        m, o = self.mm({"a": 21 * GIB}, 100)
+        o.contexts["a"], o.server_context = 8192, 32768     # someone loaded it with num_ctx 8192
+        self.assertEqual(m.load("a"), 32768)
+
+    def test_ollama_load_sends_no_options_and_ps_reads_the_context(self):
+        from orq.resources import Ollama
+        sent = []
+        o = Ollama()
+        def req(path, body=None, timeout=30):
+            sent.append((path, body))
+            # /api/ps as Ollama 0.40.25 answers it; "old" stands for a server that does not report the context
+            return {"models": [{"name": "a", "size": 5, "context_length": 32768}, {"name": "old", "size": 7}]}
+        o._req = req
+        o.load("a")
+        self.assertEqual(sent, [("/api/generate", {"model": "a"})])
+        self.assertEqual(o.ps(), {"a": (5, 32768), "old": (7, 0)})
+        self.assertEqual(o.loaded(), {"a": 5, "old": 7})
 
     def test_a_model_in_use_by_another_slot_is_never_evicted(self):
         m, o = self.mm({"b": 25 * GIB}, 40)          # "a" needs 29 GiB, 24 free: only evicting b would make room
@@ -722,6 +770,65 @@ class PiAdapterTest(unittest.TestCase):
         self.assertEqual(env["NO_PROXY"], "127.0.0.1,localhost")
         self.assertEqual(env["PI_CODING_AGENT_DIR"], str((root / "pi").resolve()))
         self.assertEqual(env["PI_OFFLINE"], "1")
+
+    def test_pi_compaction_settings_fit_the_context(self):
+        from orq import pi
+        for ctx, want in ((131072, (16384, 20000)),       # Pi's own defaults
+                          (32768, (12288, 8192)), (65536, (16384, 16384))):
+            d = Path(tempfile.mkdtemp(prefix="orq-pi-"))
+            pi.write_models_config(d, "m", context_limit=ctx)
+            c = json.loads((d / "settings.json").read_text())["compaction"]
+            self.assertEqual((c["reserveTokens"], c["keepRecentTokens"]), want)
+            self.assertLess(c["keepRecentTokens"], ctx - c["reserveTokens"])   # below what triggers the next one
+
+    def cuts(self, *messages):
+        from orq import pi
+        log = Path(tempfile.mkdtemp(prefix="orq-cut-")) / "log.ndjson"
+        log.write_text("".join(json.dumps({"type": "message_end", "message": {
+            "role": "assistant", "stopReason": reason, "errorMessage": error,
+            "usage": {"input": inp, "output": out, "cacheRead": cache}}}) + "\n"
+            for reason, inp, out, cache, error in messages))
+        return pi.context_cuts(log, 16384)
+
+    def test_context_cuts_in_recorded_rounds(self):
+        # The last messages of real F8 rounds (2026-12-23): Ollama gave 32768 tokens, Pi believed in 131072.
+        self.assertEqual(self.cuts(("toolUse", 300, 200, 30000, None), ("length", 311, 181, 32276, None)), 1)
+        self.assertEqual(self.cuts(("length", 109, 6040, 26619, None)), 1)
+        self.assertEqual(self.cuts(("length", 31059, 598, 1109, None), ("length", 232, 369, 32166, None)), 2)
+        self.assertEqual(self.cuts(("stop", 49, 436, 31884, None)), 0)          # nearly full, but complete
+
+    def test_context_cuts_when_pi_knows_the_real_context(self):
+        # Pi then lowers max_tokens to the room left, minus a margin: the answer ends well below 32768 in total.
+        self.assertEqual(self.cuts(("length", 500, 4200, 23500, None)), 1)
+        # Ollama 0.40.25's answer to a prompt that does not fit (2026-12-23), and errors that are something else.
+        self.assertEqual(self.cuts(("error", 0, 0, 0, "400: request (40012 tokens) exceeds the available context "
+                                                      "size (32768 tokens), try increasing it")), 1)
+        self.assertEqual(self.cuts(("error", 0, 0, 0, "500 internal error"), ("error", 0, 0, 0, None)), 0)
+        self.assertEqual(self.cuts(("length", 900, 16384, 9000, None)), 0)      # the output limit, not the context
+
+    def test_context_cuts_in_an_opencode_session(self):
+        from orq import opencode
+        # Message shapes of OpenCode 2.6.7, captured with a fake model server (2026-12-23).
+        def m(finish, out=60, reasoning=0, error=None):
+            return {"type": "assistant", "finish": finish, "tokens": {"input": 13794, "output": out,
+                    "reasoning": reasoning}} | ({"error": {"type": "provider.invalid-request", "message": error}}
+                                                if error else {})
+        full = "request (35467 tokens) exceeds the available context size (32768 tokens), try increasing it"
+        self.assertEqual(opencode.context_cuts([m("tool-calls"), m("length"), {"type": "user"}], 16384), 1)
+        self.assertEqual(opencode.context_cuts([m("error", error=full), m("error", error="boom")], 16384), 1)
+        self.assertEqual(opencode.context_cuts([m("length", 6384, 10000), m("stop")], 16384), 0)
+
+    def test_all_messages_of_an_opencode_session_are_read(self):
+        from orq import opencode
+        srv = opencode.OcServer(Path(tempfile.mkdtemp(prefix="orq-oc-")), 47998)
+        msgs, asked = list(range(5)), []
+        def api(_method, path):             # a page and a cursor to the next one, as OpenCode 2.6.7 answers
+            asked.append(path)
+            i = int(path.partition("cursor=")[2] or 0)
+            return {"data": msgs[i:i + 2], "cursor": {"next": str(i + 2)}}
+        srv.api = api
+        self.assertEqual(srv.all_messages("s", page=2), msgs)
+        self.assertEqual(len(asked), 3)
 
     def test_pi_ro_paths_includes_home_prefix(self):
         from orq import pi
