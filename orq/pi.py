@@ -12,7 +12,7 @@ import shutil
 from pathlib import Path
 
 from orq import sandbox, stream
-from orq.opencode import LoopDetector, Round
+from orq.opencode import LoopDetector, Round, cut_at_context
 
 
 def write_models_config(
@@ -46,6 +46,14 @@ def write_models_config(
     }
     out = cfg_dir / "models.json"
     out.write_text(json.dumps(cfg, indent=1))
+    # Pi compacts above contextWindow - reserveTokens and keeps keepRecentTokens. Its defaults (16384 and 20000) do
+    # not fit a 32768 window: it would keep more than the size that triggers the next compaction. At 80000 tokens
+    # and above these are Pi's defaults. The reserve also limits the summary (to half of it at first), and a summary
+    # that is cut makes the compaction fail, so the reserve is not smaller than 3/8.
+    (cfg_dir / "settings.json").write_text(json.dumps({"compaction": {
+        "reserveTokens": min(16384, int(context_limit) * 3 // 8),
+        "keepRecentTokens": min(20000, int(context_limit) // 4),
+    }}, indent=1))
     return out
 
 
@@ -82,11 +90,11 @@ def clean_env(cfg_dir: Path) -> dict[str, str]:
     return env
 
 
-def parse_usage(log_path: Path) -> dict[str, int]:
-    """Sum input, output and cacheRead tokens from Pi's NDJSON message_end events."""
-    inp = out = cache = 0
+def _assistant_messages(log_path: Path) -> list[dict]:
+    """The finished assistant messages (message_end events) of Pi's NDJSON log, one per model request."""
+    out: list[dict] = []
     if not log_path.exists():
-        return {"input": 0, "output": 0, "cache_read": 0}
+        return out
     for line in log_path.read_text(errors="replace").splitlines():
         line = line.strip()
         if not line:
@@ -98,8 +106,21 @@ def parse_usage(log_path: Path) -> dict[str, int]:
         if not isinstance(ev, dict) or ev.get("type") != "message_end":
             continue
         msg = ev.get("message") or {}
-        if msg.get("role") != "assistant":
-            continue
+        if msg.get("role") == "assistant":
+            out.append(msg)
+    return out
+
+
+def context_cuts(log_path: Path, output_limit: int) -> int:
+    """How many requests of a round were cut at the context limit, those Pi recovered from included."""
+    return sum(cut_at_context(msg.get("stopReason"), (msg.get("usage") or {}).get("output") or 0,
+                              msg.get("errorMessage"), output_limit) for msg in _assistant_messages(log_path))
+
+
+def parse_usage(log_path: Path) -> dict[str, int]:
+    """Sum input, output and cacheRead tokens from Pi's NDJSON message_end events."""
+    inp = out = cache = 0
+    for msg in _assistant_messages(log_path):
         usage = msg.get("usage") or {}
         inp += int(usage.get("input") or 0)
         out += int(usage.get("output") or 0)
@@ -150,6 +171,7 @@ def run_round(
         status=sr.status,
         seconds=sr.seconds,
         tokens=parse_usage(log_path),
+        context_cuts=context_cuts(log_path, output_limit),
         quiet=sr.quiet,
         group_left=sr.group_left,
         notes=notes,

@@ -34,6 +34,10 @@ from orq.state import State
 # superseded an existing test and said so in their final message; orq never read it and climbed the whole ladder.
 NOTE_FILE = ".orq-note.md"
 
+# Prefix of the status of a local round in which a request was cut at the model's context limit. When the checks of
+# such a round fail, its outcome is "context_limit": the failure says little about the task or the model.
+CONTEXT_CUT = "context_limit:"
+
 RULES = (
     "Rules:\n"
     "- Work only inside this repository.\n"
@@ -92,6 +96,10 @@ def worktree_handoff(wt: Path, base: str, round_status: str, reset: bool = False
     """Summarize the worktree diff and stop reason for the next round."""
     lines, pairs, patch = verify.diff_stats(wt, base)
     parts: list[str] = []
+    if round_status.startswith(CONTEXT_CUT):
+        round_status = round_status.removeprefix(CONTEXT_CUT)
+        parts.append("In the previous round an answer was cut because the context was full. Read only the parts of "
+                     "files you need, keep command output short and edit in small steps.")
     if round_status == "timeout":
         parts.append("Previous round ended by timeout; any partial edits may be incomplete or broken.")
     elif round_status.startswith("stopped:"):
@@ -241,7 +249,7 @@ def test_changes_need_a_person(test_changes: str, declared: bool) -> bool:
     return test_changes == "" and declared
 
 
-LOG_VERSION = 1      # version of the round and task_end records; bump it when a key changes meaning
+LOG_VERSION = 2      # version of the round and task_end records; bump it when a key changes meaning
 
 
 @dataclass
@@ -262,7 +270,8 @@ class Engine:
         self.cfg, self.state = cfg, state
         self.mem = mem or MemoryManager(Path(cfg["paths"]["state"]) / "memory",
                                         reserve_gib=cfg["memory"]["reserve_gib"],
-                                        max_parallel=cfg["memory"]["max_parallel"])
+                                        max_parallel=cfg["memory"]["max_parallel"],
+                                        context=cfg["executor"].get("context_limit", 131072))
         self.sandboxed = bool(cfg["sandbox"]["enabled"])
         self.down: dict[str, str] = {}     # agents that reported quota/rate-limit/login errors in this run
         self._repo_lock = threading.Lock()  # parallel tasks fetch their branches into the same repo
@@ -404,11 +413,29 @@ class Engine:
         return "\n".join(parts) + "\n" + out[-3000:], False
 
     # ---------------------------------------------------------------- executors
+    def real_context(self, run_id: str, task: Task, model: str) -> int:
+        """Load the model and return the context to tell the harness: what Ollama gave it, at most
+        executor.context_limit. A harness that believes in a larger context compacts too late, and the server cuts
+        its answers. An unknown context is recorded and does not stop the round: the harness gets the setting."""
+        asked = self.cfg["executor"].get("context_limit", 131072)
+        error = ""
+        try:
+            real = self.mem.load(model)
+        except (OSError, ValueError) as e:
+            real, error = 0, str(e)
+        if not real:
+            self.state.event("context", run_id, task.id, model=model, outcome="unknown", asked=asked,
+                             error=error[:300])
+        elif real < asked:
+            self.state.event("context", run_id, task.id, model=model, outcome="lower", asked=asked, real=real)
+        return min(real or asked, asked)
+
     def local_round(self, run_id: str, task: Task, wt: Path, model: str, prompt: str, n: int) -> tuple[str, bool]:
         cfg = self.cfg
         harness = cfg["executor"].get("harness", "pi")
         with self.mem.slot(model) as slot:
             self.mem.ensure(model, wait_s=cfg["memory"]["wait_s"], slot=slot)
+            context = self.real_context(run_id, task, model)
             root = Path(cfg["paths"]["state"]) / "runs" / run_id / "servers" / f"{task.id}-{n}"
             det = LoopDetector(
                 cfg["supervisor"]["loop_repeat"],
@@ -425,7 +452,7 @@ class Engine:
                     cfg["executor"]["round_timeout"],
                     detector=det,
                     stall_s=cfg["supervisor"].get("stall_s", 600),
-                    context_limit=cfg["executor"].get("context_limit", 131072),
+                    context_limit=context,
                     output_limit=cfg["executor"].get("output_limit", 16384),
                     sandboxed=self.sandboxed,
                 )
@@ -437,7 +464,7 @@ class Engine:
                     binds=(wt,),
                     models=(model,),
                     output_limit=cfg["executor"].get("output_limit", 16384),
-                    context_limit=cfg["executor"].get("context_limit", 131072),
+                    context_limit=context,
                 )
                 srv.start()
                 with self._repo_lock:
@@ -450,8 +477,9 @@ class Engine:
                     srv.stop()
             self.mem.learn(model)
         self.state.event("local_round", run_id, task.id, harness, model, r.tokens.get("input", 0),
-                         r.tokens.get("output", 0), r.seconds, r.status, safe=r.safe, notes=r.notes)
-        return r.status, r.safe
+                         r.tokens.get("output", 0), r.seconds, r.status, safe=r.safe, notes=r.notes,
+                         context=context, context_cuts=r.context_cuts)
+        return (CONTEXT_CUT if r.context_cuts else "") + r.status, r.safe
 
     def cloud_round(self, run_id: str, task: Task, wt: Path, step: policy.Step, prompt: str) -> tuple[str, bool]:
         r = cloud.execute(step.agent, prompt, step.model, wt, sandboxed=self.sandboxed,
@@ -708,9 +736,12 @@ class Engine:
     def log_round(self, run_id: str, task: Task, wt: Path, base: str, n: int, i: int, step, author: str,
                   round_status: str, stage: str, out: str, attempts: list, timing: tuple[float, float],
                   review: str = "") -> None:
-        """One record per executor round with the features a decision rule could use (stable keys, v=1).
+        """One record per executor round with the features a decision rule could use (stable keys; v=2 added
+        the outcome "context_limit" and `check`).
         seconds is the executor's time only (as in the older local_round events); check_seconds is the gate,
-        hidden tests and probe. review is the verdict when the checks passed ("" when they did not)."""
+        hidden tests and probe. review is the verdict when the checks passed ("" when they did not).
+        outcome is the check that failed, or "passed"; a failed round in which a request was cut at the context
+        limit is "context_limit" instead, and `check` still says which check failed."""
         names = tuple(failing_test_names(out)) if stage in ("gate", "acceptance") else ()
         sig = (stage, names)
         lines, pairs, _ = verify.diff_stats(wt, base)
@@ -718,7 +749,9 @@ class Engine:
                    if e["task_id"] == task.id and e["kind"] in ("local_round", "cloud_round")), None)
         self.state.event(
             "round", run_id, task.id, step.agent, author, ex["tokens_in"] if ex else 0, ex["tokens_out"] if ex else 0,
-            seconds=round(timing[0], 2), outcome=stage,
+            seconds=round(timing[0], 2),
+            outcome="context_limit" if stage != "passed" and round_status.startswith(CONTEXT_CUT) else stage,
+            check=stage,
             v=LOG_VERSION, n=n, step=i, step_kind=step.kind, fresh=step.fresh, with_hint=step.with_hint,
             status=round_status, check_seconds=round(timing[1], 2), review=review,
             repeated=stage != "passed" and bool(attempts) and attempts[-1][1] == sig,

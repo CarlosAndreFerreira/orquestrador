@@ -3,8 +3,9 @@
 Rules:
 - Gate every model load on MemAvailable (/proc/meminfo), not on VRAM figures: on unified memory the GPU
   "VRAM" is ordinary RAM.
-- The memory a model needs = what it used last time it was loaded (learned from /api/ps), or an estimate
-  (file size x 1.25 + 4 GiB for the KV cache at 64k context) before the first load.
+- The memory a model needs = what it used last time it was loaded with the same context (learned from /api/ps),
+  or an estimate (file size x 1.25 + 4 GiB for the KV cache at 64k context) before the first such load.
+- The context a model gets is the server's decision, not orq's: it is read after the load (see `load`).
 - Evict only models that orq itself loaded and that are idle. Open WebUI and the user's own OpenCode share
   this Ollama: their models are never unloaded. If memory is still short, the caller waits (queues).
 - At most `max_parallel` local agent rounds at the same time, across processes (file lock slots). Memory
@@ -45,7 +46,19 @@ class Ollama:
 
     def loaded(self) -> dict[str, int]:
         """Loaded model name -> bytes in memory."""
-        return {m["name"]: int(m.get("size", 0)) for m in self._req("/api/ps").get("models", [])}
+        return {name: size for name, (size, _ctx) in self.ps().items()}
+
+    def ps(self) -> dict[str, tuple[int, int]]:
+        """Loaded model name -> (bytes in memory, context length; 0 = not reported)."""
+        return {m["name"]: (int(m.get("size", 0)), int(m.get("context_length") or 0))
+                for m in self._req("/api/ps").get("models", [])}
+
+    def load(self, model: str, timeout: float = 600) -> None:
+        """Load `model` as a /v1 request would: with no options. /v1 cannot carry `num_ctx`, so it always gets the
+        server's context for the model (OLLAMA_CONTEXT_LENGTH, or `num_ctx` in the model tag), and reloads a model
+        that was loaded with another one (checked on Ollama 0.40.25, 2026-12-23). Asking for a `num_ctx` here would
+        only be undone by the agent's first request."""
+        self._req("/api/generate", {"model": model}, timeout=timeout)
 
     def file_size(self, model: str) -> int:
         for m in self._req("/api/tags").get("models", []):
@@ -59,13 +72,14 @@ class Ollama:
 
 class MemoryManager:
     def __init__(self, state_dir: Path, ollama: Ollama | None = None, reserve_gib: float = 16,
-                 max_parallel: int = 2, meminfo=mem_available):
+                 max_parallel: int = 2, meminfo=mem_available, context: int = 131072):
         self.dir = Path(state_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.ollama = ollama or Ollama()
         self.reserve = int(reserve_gib * GIB)
         self.max_parallel = max_parallel
         self.meminfo = meminfo
+        self.context = int(context)          # the context orq asks for: executor.context_limit
         self.db = self.dir / "models.json"   # learned sizes and the models orq owns
 
     @contextmanager
@@ -109,10 +123,26 @@ class MemoryManager:
         os.replace(tmp, self.db)
 
     def need(self, model: str) -> int:
-        learned = self._load()["sizes"].get(model)
-        if learned:
-            return int(learned)
-        return int(self.ollama.file_size(model) * 1.25 + 4 * GIB)
+        """Bytes to keep free for `model` at `self.context`. Sizes are learned per context ("model@context"). One
+        learned at a larger context is enough; one learned at a smaller context is only a lower bound for the
+        estimate. Keys without a context (written before 2026-12-23) are ignored: nothing says what they measured."""
+        sizes = {}
+        for key, size in self._load()["sizes"].items():
+            name, _, ctx = key.rpartition("@")
+            if name == model and ctx.isdigit():
+                sizes[int(ctx)] = int(size)
+        enough = [ctx for ctx in sizes if ctx >= self.context]
+        if enough:
+            return sizes[min(enough)]
+        return max([int(self.ollama.file_size(model) * 1.25 + 4 * GIB), *sizes.values()])
+
+    def load(self, model: str) -> int:
+        """Load `model` and return the context length Ollama gave it (0 = not reported). Call after `ensure`.
+
+        /api/ps alone is not enough: another program may have loaded the model with its own context, which the
+        agent's first /v1 request would change."""
+        self.ollama.load(model)
+        return self.ollama.ps().get(model, (0, 0))[1]
 
     def plan_evictions(self, model: str, busy: set[str] = frozenset()) -> tuple[bool, list[str]]:
         """(fits, models to unload first). Pure decision, no side effects. `busy` models are never evicted."""
@@ -157,15 +187,16 @@ class MemoryManager:
 
     def learn(self, model: str) -> None:
         """Call after a round: record how much memory the model really used."""
-        size = self.ollama.loaded().get(model)
+        size, ctx = self.ollama.ps().get(model, (0, 0))
         if size:
             with self._db_lock():
-                self._learn(model, size)
+                self._learn(model, size, ctx)
 
-    def _learn(self, model: str, size: int) -> None:
+    def _learn(self, model: str, size: int, ctx: int) -> None:
         if size:
             d = self._load()
-            d["sizes"][model] = size
+            if ctx:
+                d["sizes"][f"{model}@{ctx}"] = size
             if model in d["owned"]:          # refresh last use only; never take ownership here
                 d["owned"][model] = time.time()
             self._save(d)

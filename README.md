@@ -283,7 +283,9 @@ bin/orq doctor
    (same model again or another one), and task outcomes. Raw counts, not rates. A round whose checks passed
    but whose change a reviewer then rejected with a confirmed probe is not counted as a pass. Each executor round is logged
    as a `round` event with the task's features, the diff size, the failing tests and whether the failure
-   repeated the previous one; each task ends with a `task_end` event (outcome, rounds, cloud calls). This is
+   repeated the previous one. A failed round in which an answer was cut because the model's context was full has the
+   outcome `context_limit`, not the name of the failed check (`check` has that): look at the server's
+   `OLLAMA_CONTEXT_LENGTH`, the `num_ctx` of the model tag or the size of the task before you blame the model. Each task ends with a `task_end` event (outcome, rounds, cloud calls). This is
    the data for later decision rules. Runs from before this log are rebuilt from their round and check
    events, with the model and outcome only.
 
