@@ -1,3 +1,5 @@
+![orq: uma escada que sobe até uma nuvem, ao lado de ramos de trabalho em que só o verificado é integrado](docs/images/header.svg)
+
 # orq: orquestrador de código local-first
 
 [English](README.md)
