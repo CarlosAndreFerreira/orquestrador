@@ -172,7 +172,7 @@ linha `orq-tree` continua por tocar, pela mesma razão da emenda 1.
 
 ## Emenda 3, 2026-12-22: os agentes deixam de chegar à correção oficial
 
-**Estado: proposta. Só vale com um `data/FROZEN` novo, que ainda não foi escrito.** Não há corrida principal da F8.
+**Estado: aceite pelo utilizador e congelada a 2026-12-23, antes de qualquer resultado (`data/FROZEN`).** Não há corrida principal da F8.
 Há dois pilotos: o de 2026-12-13, inválido por falta do `cargo`, e o de 2026-12-21, com 8 em 8 resolvidas. Neste
 último, 4 das 8 corridas viram a correção oficial, 3 pela internet e 1 pelo registo local do cargo. No F5 foram 39 de
 190 (ver a errata do F5). Os dois pilotos ficam em `data/` e não contam.
