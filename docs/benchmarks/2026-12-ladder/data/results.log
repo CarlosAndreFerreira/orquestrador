@@ -19,3 +19,25 @@ orq c53ce57b5187 at /home/carlos-andr-ferreira/AI_PROJECTS/orquestrador-ladder2;
     shared the model with 1 requests of another program; runs again
 [15:32:54] another program uses the model server; waiting
 [15:33:54] another program uses the model server; waiting
+[2026-12-23 16:16:30] start
+/home/carlos-andr-ferreira/.cargo/bin/cargo
+/home/carlos-andr-ferreira/.npm-global/bin/pi
+/home/carlos-andr-ferreira/.local/bin/claude
+/home/carlos-andr-ferreira/.local/bin/agy
+/usr/bin/bwrap
+/usr/bin/ollama
+every frozen file matches
+orq c53ce57b5187 at /home/carlos-andr-ferreira/AI_PROJECTS/orquestrador-ladder2; 38 tasks; feedback: 'Hidden acceptance tests failed. Re-read the criteria, especially edge cases.'
+[16:16:31] P astral-sh__ruff-15394
+    {'resolved': False, 'seconds': 2894.2, 'rounds': [{'status': 'exit:0', 'seconds': 338.0, 'clean': True, 'requests': 20, 'prompt_tokens': 290579, 'output_tokens': 13925, 'model_seconds': 256.1, 'n': 1, 'resolved': False, 'f2p_failing': ['rules::flake8_pie::tests::rules::rule_unnecessaryspread_path_new_pie800_py_expects'], 'p2p_failing': []}, {'status': 'stopped:idle', 'seconds': 468.3, 'clean': True, 'requests': 26, 'prompt_tokens': 409504, 'output_tokens': 21551, 'model_seconds': 431.0, 'n': 2, 'resolved': False, 'f2p_failing': ['rules::flake8_pie::tests::rules::rule_unnecessaryspread_path_new_pie800_py_expects'], 'p2p_failing': []}, {'status': 'exit:0', 'seconds': 741.1, 'clean': True, 'requests': 38, 'prompt_tokens': 764424, 'output_tokens': 34501, 'model_seconds': 667.6, 'n': 3, 'resolved': False, 'f2p_failing': ['rules::flake8_pie::tests::rules::rule_unnecessaryspread_path_new_pie800_py_expects'], 'p2p_failing': []}, {'status': 'stopped:no_first_edit', 'seconds': 421.9, 'clean': True, 'requests': 19, 'prompt_tokens': 224296, 'output_tokens': 18989, 'model_seconds': 349.3, 'n': 4, 'resolved': False, 'f2p_failing': ['rules::flake8_pie::tests::rules::rule_unnecessaryspread_path_new_pie800_py_expects'], 'p2p_failing': []}, {'status': 'stopped:no_first_edit', 'seconds': 424.1, 'clean': True, 'requests': 13, 'prompt_tokens': 217341, 'output_tokens': 18259, 'model_seconds': 324.4, 'n': 5, 'resolved': False, 'f2p_failing': ['rules::flake8_pie::tests::rules::rule_unnecessaryspread_path_new_pie800_py_expects'], 'p2p_failing': []}, {'status': 'stopped:idle', 'seconds': 500.8, 'clean': True, 'requests': 27, 'prompt_tokens': 402393, 'output_tokens': 20753, 'model_seconds': 377.7, 'n': 6, 'resolved': False, 'f2p_failing': ['rules::flake8_pie::tests::rules::rule_unnecessaryspread_path_new_pie800_py_expects'], 'p2p_failing': []}], 'orq_status': None, 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[17:08:36] P astral-sh__ruff-15443
+    {'resolved': True, 'seconds': 124.6, 'rounds': [{'status': 'exit:0', 'seconds': 124.6, 'clean': True, 'requests': 19, 'prompt_tokens': 101246, 'output_tokens': 2178, 'model_seconds': 39.6, 'n': 1, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None, 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[17:11:23] L astral-sh__ruff-15443
+    shared the model with 1 requests of another program; runs again
+[17:19:39] another program uses the model server; waiting
+    {'resolved': True, 'seconds': 355.9, 'rounds': 1, 'orq_status': 'passed', 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[17:27:01] P astral-sh__ruff-15543
+    {'resolved': True, 'seconds': 234.4, 'rounds': [{'status': 'exit:0', 'seconds': 234.4, 'clean': True, 'requests': 29, 'prompt_tokens': 361867, 'output_tokens': 9259, 'model_seconds': 173.9, 'n': 1, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None, 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[17:31:40] L astral-sh__ruff-15543
+    {'resolved': True, 'seconds': 385.8, 'rounds': 1, 'orq_status': 'passed', 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[17:38:33] L astral-sh__ruff-15626
