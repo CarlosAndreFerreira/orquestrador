@@ -31,15 +31,48 @@ These rules come from measurements on this machine on 2026-12-01 (`~/AI_PROJECTS
 
 ## How it works
 
+orq reads `plan.json`, keeps its state in SQLite, and runs each task in its own clone. The task climbs this ladder
+(the default one, from `orq.example.toml`) until its result is accepted: each arrow means that the checks
+still fail. Green steps are local, yellow steps use the cloud.
+
+```mermaid
+flowchart TD
+    P["Local primary<br/>2 rounds"] --> A["Advisor (cloud, read-only)<br/>gives a short hint"]
+    A --> H["Local primary + hint<br/>1 round"]
+    H --> B["Local backup<br/>2 rounds, from base"]
+    B --> B2["Local backup 2<br/>1 round, from base"]
+    B2 --> C["Cloud executor<br/>1 round, from base"]
+    C --> F["failed<br/>clone kept for inspection"]
+    classDef local stroke:#2da44e,stroke-width:2px
+    classDef cloud stroke:#bf8700,stroke-width:2px
+    classDef stop stroke:#cf222e,stroke-width:2px
+    class P,H,B,B2 local
+    class A,C cloud
+    class F stop
 ```
-plan.json ──▶ orq (state machine, SQLite)
-                │ for each task, in a git worktree on branch orq/<run>/<task>:
-                ▼
-   ┌── ladder: primary ─▶ advisor hint ─▶ primary + hint ─▶ backup ─▶ backup 2 ─▶ cloud
-   │      after each round: gate ─▶ hidden acceptance tests ─▶ tampering check   (sandboxed, no network)
-   │      pass ─▶ risk ─▶ review by another family (high risk or escalated) ─▶ probe ─▶ commit on branch
-   └── fail on every step ─▶ task "failed" (branch kept for inspection)
+
+After each round, orq checks the result in the sandbox:
+
+```mermaid
+flowchart TD
+    R["Executor finishes a round"] --> K(["Gate, hidden tests,<br/>tampering check"])
+    K -->|"fail"| N["Next round<br/>or next step"]
+    K -->|"pass"| Q(["Review needed?"])
+    Q -->|"no"| OK["passed<br/>commit on the task branch"]
+    Q -->|"yes"| V(["Reviewer from<br/>another family"])
+    V -->|"approves"| OK
+    V -->|"defect confirmed<br/>by a probe"| E["Back to the executor<br/>once, then failed"]
+    V -->|"doubt not<br/>confirmed"| M["needs_human<br/>a person decides"]
+    classDef good stroke:#2da44e,stroke-width:2px
+    classDef person stroke:#bf8700,stroke-width:2px
+    classDef stop stroke:#cf222e,stroke-width:2px
+    class OK good
+    class M person
+    class N,E stop
 ```
+
+A review is needed for a task that is high risk, escalated, without hidden tests, or that edited existing tests. The
+other ways to stop for a person are described below.
 
 - **Workspaces:** each task works in an independent clone (`git clone --no-hardlinks`, no remote), not a
   `git worktree`: a worktree's `.git` points into your repository, which the sandbox hides. orq fetches a

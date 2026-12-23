@@ -31,16 +31,48 @@ Estas regras vêm de medições feitas nesta máquina a 2026-12-01 (`~/AI_PROJEC
 
 ## Como funciona
 
+O orq lê o `plan.json`, guarda o estado em SQLite e corre cada tarefa no seu próprio clone. A tarefa sobe esta escada
+(a predefinida, de `orq.example.toml`) até o resultado ser aceite: cada seta quer dizer que as
+verificações continuam a falhar. Os passos a verde são locais e os a amarelo usam a cloud.
+
+```mermaid
+flowchart TD
+    P["Primário local<br/>2 voltas"] --> A["Advisor (cloud, só leitura)<br/>dá uma dica curta"]
+    A --> H["Primário local + dica<br/>1 volta"]
+    H --> B["Backup local<br/>2 voltas, a partir da base"]
+    B --> B2["Backup 2 local<br/>1 volta, a partir da base"]
+    B2 --> C["Executor na cloud<br/>1 volta, a partir da base"]
+    C --> F["failed<br/>o clone fica para inspeção"]
+    classDef local stroke:#2da44e,stroke-width:2px
+    classDef cloud stroke:#bf8700,stroke-width:2px
+    classDef stop stroke:#cf222e,stroke-width:2px
+    class P,H,B,B2 local
+    class A,C cloud
+    class F stop
 ```
-plan.json ──▶ orq (máquina de estados, SQLite)
-                │ para cada tarefa, num git worktree no branch orq/<run>/<tarefa>:
-                ▼
-   ┌── escada: primário ─▶ dica do advisor ─▶ primário + dica ─▶ backup ─▶ backup 2 ─▶ cloud
-   │      depois de cada volta: gate ─▶ testes de aceitação escondidos ─▶ verificação de alterações aos testes
-   │      (tudo em sandbox, sem rede)
-   │      passa ─▶ risco ─▶ revisão por outra família (risco alto ou escalada) ─▶ sonda ─▶ commit no branch
-   └── falha em todos os passos ─▶ tarefa "failed" (o branch fica para inspeção)
+
+Depois de cada volta, o orq verifica o resultado na sandbox:
+
+```mermaid
+flowchart TD
+    R["O executor acaba uma volta"] --> K(["Gate, testes escondidos,<br/>alterações aos testes"])
+    K -->|"falha"| N["Volta seguinte<br/>ou passo seguinte"]
+    K -->|"passa"| Q(["Precisa de revisão?"])
+    Q -->|"não"| OK["passed<br/>commit no branch da tarefa"]
+    Q -->|"sim"| V(["Revisor de<br/>outra família"])
+    V -->|"aprova"| OK
+    V -->|"defeito confirmado<br/>por uma sonda"| E["Volta ao executor<br/>uma vez, depois failed"]
+    V -->|"dúvida por<br/>confirmar"| M["needs_human<br/>decide uma pessoa"]
+    classDef good stroke:#2da44e,stroke-width:2px
+    classDef person stroke:#bf8700,stroke-width:2px
+    classDef stop stroke:#cf222e,stroke-width:2px
+    class OK good
+    class M person
+    class N,E stop
 ```
+
+A revisão é precisa quando a tarefa tem risco alto, foi escalada, não tem testes escondidos ou editou testes que já
+existiam. As outras razões para parar e chamar uma pessoa estão descritas abaixo.
 
 - **Espaços de trabalho:** cada tarefa trabalha num clone independente (`git clone --no-hardlinks`, sem
   remote), e não num `git worktree`: o `.git` de um worktree aponta para o teu repositório, que o sandbox
