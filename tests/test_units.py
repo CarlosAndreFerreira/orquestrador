@@ -379,6 +379,27 @@ class SupervisorTest(unittest.TestCase):
                              {"type": "tool", "name": "shell", "state": {"input": {"command": "ls"}}}]}]
         self.assertEqual(tool_calls(msgs), ['shell:{"command": "ls"}'])
 
+    @staticmethod
+    def _message(*commands, status="completed"):
+        """An assistant message as OpenCode 2.6.7 returns it. While a call is streamed its input is ""."""
+        return {"type": "assistant", "content": [
+            {"type": "tool", "name": "shell",
+             "state": {"status": status, "input": "" if status == "streaming" else {"command": c}}} for c in commands]}
+
+    def test_opencode_messages_come_newest_first_but_their_parts_oldest_first(self):
+        msgs = [{"type": "idle"}, self._message("c", "d"), self._message("a", "b"), {"type": "user", "text": "go"}]
+        self.assertEqual(tool_calls(msgs), [f'shell:{{"command": "{c}"}}' for c in "abcd"])
+
+    def test_opencode_loop_is_looked_for_in_the_latest_calls(self):
+        gate, other = [self._message("gate")] * 3, [self._message("a"), self._message("b")]
+        self.assertIn("loop", LoopDetector(repeat=3, idle_s=999).check(tool_calls(gate + other), "h1") or "")
+        self.assertIsNone(LoopDetector(repeat=3, idle_s=999).check(tool_calls(other + gate), "h1"), "it is over")
+
+    def test_opencode_calls_still_being_written_are_not_a_loop(self):
+        msgs = [self._message("a", "b", "c", status="streaming"), self._message("x")]
+        self.assertEqual(tool_calls(msgs), ['shell:{"command": "x"}'])
+        self.assertIsNone(LoopDetector(repeat=3, idle_s=999).check(tool_calls(msgs), "h1"))
+
 
 class ProcTest(unittest.TestCase):
     def test_timeout_kills_the_whole_group(self):

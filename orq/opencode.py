@@ -142,12 +142,18 @@ def tree_hash(root: Path) -> str:
 
 
 def tool_calls(messages: list[dict]) -> list[str]:
-    """Signatures (tool name + input) of the tool calls in a session, oldest first."""
+    """Signatures (tool name + input) of the tool calls in a session, oldest first.
+
+    `messages` is newest first, as OpenCode returns it; the parts inside one message are oldest first. A call
+    still being streamed has the input "", so several different ones would look like a loop: they are left out."""
     sigs = []
-    for m in messages:
+    for m in reversed(messages):
         for part in m.get("content") or m.get("parts") or []:
             if isinstance(part, dict) and part.get("type") == "tool":
-                inp = (part.get("state") or {}).get("input", part.get("input"))
+                state = part.get("state") or {}
+                if state.get("status") == "streaming":
+                    continue
+                inp = state.get("input", part.get("input"))
                 sigs.append(f"{part.get('name')}:{json.dumps(inp, sort_keys=True)[:500]}")
     return sigs
 
