@@ -279,8 +279,7 @@ O resto do protocolo não muda.
 
 ## Emenda 5, 2026-12-23: contexto de 131072 tokens, e a corrida principal recomeça
 
-**Estado: escrita, por aceitar e por congelar.** Muda as condições da corrida e deita fora corridas já feitas, por isso só vale
-depois de o utilizador a aceitar e de o `data/FROZEN` ser escrito de novo.
+**Estado: aceite pelo utilizador e congelada a 2026-12-23**, com a corrida principal parada e antes de qualquer corrida com 131072.
 
 ### O que estava errado
 
