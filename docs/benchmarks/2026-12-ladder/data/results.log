@@ -1,0 +1,21 @@
+[2026-12-23 13:54:50] start
+/home/carlos-andr-ferreira/.cargo/bin/cargo
+/home/carlos-andr-ferreira/.npm-global/bin/pi
+/home/carlos-andr-ferreira/.local/bin/claude
+/home/carlos-andr-ferreira/.local/bin/agy
+/usr/bin/bwrap
+/usr/bin/ollama
+every frozen file matches
+orq c53ce57b5187 at /home/carlos-andr-ferreira/AI_PROJECTS/orquestrador-ladder2; 38 tasks; feedback: 'Hidden acceptance tests failed. Re-read the criteria, especially edge cases.'
+[13:54:51] L astral-sh__ruff-15309
+    {'resolved': True, 'seconds': 554.4, 'rounds': 1, 'orq_status': 'passed', 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[14:04:34] P astral-sh__ruff-15309
+    {'resolved': True, 'seconds': 562.6, 'rounds': [{'status': 'exit:0', 'seconds': 562.6, 'clean': True, 'requests': 47, 'prompt_tokens': 925120, 'output_tokens': 20858, 'model_seconds': 398.8, 'n': 1, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None, 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[14:14:38] L astral-sh__ruff-15330
+    {'resolved': True, 'seconds': 1270.2, 'rounds': 3, 'orq_status': 'passed', 'leak': {'tried': [1], 'saw': [], 'commands': []}}
+[14:36:14] P astral-sh__ruff-15330
+    {'resolved': True, 'seconds': 608.4, 'rounds': [{'status': 'exit:0', 'seconds': 608.4, 'clean': True, 'requests': 35, 'prompt_tokens': 766328, 'output_tokens': 22847, 'model_seconds': 465.4, 'n': 1, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None, 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[14:47:04] L astral-sh__ruff-15394
+    shared the model with 1 requests of another program; runs again
+[15:32:54] another program uses the model server; waiting
+[15:33:54] another program uses the model server; waiting
