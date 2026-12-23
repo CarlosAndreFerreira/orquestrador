@@ -33,3 +33,4 @@
 - Feitas até aqui: 4 corridas aceites (ruff-15309 e ruff-15330, L e P, todas resolvidas). O detetor não as afeta: 0 pedidos de outros programas entre as 13:54 e as 15:32:00.
 - Correção preparada e testada fora dos ficheiros congelados, **por aceitar (emenda 4)**: um `/api/generate` respondido em milissegundos é uma libertação de memória e não conta como outro programa. No registo de hoje: L de ruff-15394, de 1 para 0; fim do ReqFork (12:50 a 12:56), 15 antes e 15 depois.
 - 2026-12-23: o utilizador aceitou a emenda 4. `run_ladder.py` corrigido, a corrida L de ruff-15394 passada para `results.jsonl` (a linha original está no commit `c256318`), `data/FROZEN` escrito de novo. A corrida principal continua a partir da 6.ª, P de ruff-15394.
+- 2026-12-23 16:16:31: corrida principal retomada (mesma unidade `f8-main` e mesmo script), `freeze.py --check` OK, faltam 71 corridas.
