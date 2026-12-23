@@ -276,3 +276,66 @@ as corridas longas do L também o favorecia, porque lhe dava novas tentativas.
    (`needs_human`). A repetição foi parada a meio e não conta.
 
 O resto do protocolo não muda.
+
+## Emenda 5, 2026-12-23: contexto de 131072 tokens, e a corrida principal recomeça
+
+**Estado: escrita, por aceitar e por congelar.** Muda as condições da corrida e deita fora corridas já feitas, por isso só vale
+depois de o utilizador a aceitar e de o `data/FROZEN` ser escrito de novo.
+
+### O que estava errado
+
+O Pi e o orq contam com um contexto de 131072 tokens, como no F5. Desde 2026-12-16 o servidor do modelo dá 32768 por omissão, e
+a preparação não o verificou. Quando a conversa chega ao limite, o servidor corta a resposta. O Pi só então resume a conversa e
+continua. Um agente que tem de perder a memória a meio por uma definição errada não mede nem o orq nem o ciclo simples.
+
+Das 11 corridas aceites, 6 tiveram respostas cortadas, 10 ao todo:
+
+| Tarefa | L | P |
+|---|---|---|
+| ruff-15309 | 1 corte, resolvida | 1 corte, resolvida |
+| ruff-15330 | 1 corte, resolvida | 1 corte, resolvida |
+| ruff-15394 | 2 cortes, resolvida | 4 cortes, **não resolvida** |
+| ruff-15443, ruff-15543 | 0, resolvidas | 0, resolvidas |
+| ruff-15626 | 0, resolvida | não acabou |
+
+### O que muda
+
+1. **Contexto de 131072 nos três modelos da escada**, nos dois braços. Cada modelo corre por uma etiqueta própria
+   (`<modelo>-f8ctx128k`), que só acrescenta `num_ctx 131072`; os pesos e os outros parâmetros são os mesmos. O servidor não
+   muda, para não alterar outros estudos na mesma máquina.
+2. **A corrida principal recomeça do zero, com as 76 corridas.** As 11 já feitas, e a rejeitada, ficam em
+   `data/results-ctx32k-2026-12-23.*` e não entram na análise. O relatório conta-as. Aproveitar só as que não tiveram cortes
+   seria escolher corridas depois de ver o resultado, e favorecia as tarefas fáceis.
+3. **Verificação antes de cada arranque** (`check_server`, `check_models`). A corrida não começa se:
+   - as definições do servidor ou a versão dele não forem as da tabela abaixo, ou tiverem mudado sem reiniciar o servidor;
+   - os modelos não forem os mesmos (pelo `digest`);
+   - uma etiqueta tiver outro parâmetro diferente, ou não carregar com 131072.
+4. **Verificação em cada corrida.** A linha do resultado passa a ter o contexto e o número de respostas cortadas (`cuts`). O
+   relatório mostra os cortes por braço. Com 131072 um corte continua a ser possível, e conta como comportamento do agente.
+5. **Deteção de outro programa mais apertada.** Um pedido com outro contexto conta como alheio, e a corrida não começa com um
+   modelo de outro programa carregado. Fica por detetar, durante a corrida, um programa que use o mesmo endereço e o mesmo
+   contexto. Se o modelo dele ainda estiver carregado no fim, a corrida é rejeitada.
+
+### O que fica diferente do F5
+
+| Definição | F5 | F8 |
+|---|---|---|
+| Contexto | 131072 | 131072 (pela etiqueta) |
+| Cache KV | `q8_0` | `f16`, mais precisa |
+| `OLLAMA_NUM_PARALLEL` | 2 | 1 |
+| `OLLAMA_MAX_LOADED_MODELS` | 2 | 1 |
+| `OLLAMA_KEEP_ALIVE` | 30 min | 10 min |
+| `OLLAMA_FLASH_ATTENTION` | 1 | 1 |
+| Ollama | 0.40.21 | 0.40.25 |
+
+São iguais para o L e para o P, por isso não afetam a comparação entre os dois. Afetam os tempos: com um só modelo carregado de
+cada vez, o L espera mais quando muda de modelo. Os números do F8 não se comparam diretamente com os do F5, que já não eram
+comparáveis por causa da rede aberta.
+
+### O que não muda
+
+As perguntas, os dois braços, as 38 tarefas, as voltas, a ordem sorteada, o orq em teste (`c53ce57`), o teste estatístico, as
+regras R1 a R4 e as emendas 3 e 4. Os controlos de `data/controls-closed.jsonl` continuam válidos: não usam nenhum modelo.
+
+**Os resultados das 11 corridas já eram conhecidos quando esta emenda foi escrita:** L 6 em 6, P 4 em 5. A única diferença entre
+os braços, ruff-15394, era a favor do orq, e deixa de contar.
