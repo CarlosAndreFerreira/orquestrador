@@ -292,8 +292,13 @@ def build_clean(tid: str) -> str:
 
 
 def tests_of(t: dict) -> list[str]:
-    """The task's own cargo commands, building the tests without running them."""
-    return [x.replace("cargo test", "cargo test --no-run") for x in t["eval_script"].splitlines() if "cargo" in x]
+    """The task's own cargo commands, building the tests without running them. A test file that only the hidden tests
+    have is not a target of the base (tokio-4384): the library is built in its place, with the same features."""
+    new = re.findall(r"(?m)^--- /dev/null\n\+\+\+ b/(?:.*/)?tests/(\w+)\.rs$", t["test_patch"])
+    out = [x.replace("cargo test", "cargo test --no-run") for x in t["eval_script"].splitlines() if "cargo" in x]
+    for n in new:
+        out = [re.sub(rf"--test[= ]{n}\b", "--lib", x) for x in out]
+    return out
 
 
 def agent_builds(t: dict, wt: Path, tgt: Path) -> bool:

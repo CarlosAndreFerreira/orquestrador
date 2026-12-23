@@ -215,7 +215,7 @@ agentes (`/v1/chat/completions`) não é detetado durante a corrida, só antes d
 
 ### O orq em teste muda
 
-O `LADDER_ORQ` passa a `~/AI_PROJECTS/orquestrador-ladder2`, no ramo `acceptance-fresh-build` (`c53ce57`: o `main` depois do PR 31, mais a correção abaixo). Além do sandbox, traz tudo o
+O `LADDER_ORQ` passa a `~/AI_PROJECTS/orquestrador-ladder2`, em `c53ce57`, com o mesmo código do `main` depois do PR 32 (`1c6af55`). Além do sandbox, traz tudo o
 que entrou no orq desde o `772ac57` (um comando que não pôde correr já não conta como prova, um alvo de teste do cargo que
 não existe também não, e o Claude instalado na HOME). Com a rede fechada, o `agy` deixa de ser o advisor de reserva e de rever código, porque a pesquisa dele corre na
 Google. Continua a ler os testes escondidos, o que não chega ao executor. As revisões passam para o Claude, e um patch
