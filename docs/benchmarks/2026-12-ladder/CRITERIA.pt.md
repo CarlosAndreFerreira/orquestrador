@@ -257,3 +257,22 @@ modelo ver a correção. Com as portas fechadas pode ser mais.
   [arXiv 2609.06780](https://arxiv.org/abs/2609.06780).
 - Avaliar num ambiente separado do agente é o que mais fecha, e uma verificação que falha não pode contar como passada:
   BenchShield ([arXiv 2609.11028](https://arxiv.org/abs/2609.11028)).
+
+## Emenda 4, 2026-12-23: o pedido com que o orq liberta a memória não é outro programa
+
+**Estado: aceite pelo utilizador e congelada a 2026-12-23, com a corrida principal começada.** Quando foi escrita havia 4
+corridas aceites (ruff-15309 e ruff-15330, nos dois braços, todas resolvidas), que não mudam.
+
+No fim de uma corrida, o orq liberta da memória os modelos que ele próprio carregou, com um `POST /api/generate` sem prompt,
+respondido em milissegundos. A verificação da emenda 3 contou-o como outro programa no servidor do modelo. Assim, todas as
+corridas do L que chegassem ao kat-coder ou ao gemma4 eram rejeitadas e repetidas, e à terceira o estudo parava. Repetir só
+as corridas longas do L também o favorecia, porque lhe dava novas tentativas.
+
+**O que muda:**
+1. O `model_log` ignora um `/api/generate` respondido em menos de 1 segundo. Os outros pedidos contam como antes. No registo
+   de 2026-12-23, a corrida afetada passa de 1 pedido alheio para 0, e os 15 do fim do ReqFork continuam a ser apanhados.
+2. A primeira corrida do L em ruff-15394, rejeitada só por esse pedido, conta e passa para `results.jsonl`. **O resultado já
+   era conhecido quando isto se decidiu:** resolvida segundo o juiz, na 7.ª volta, pelo Sonnet, com o orq a pedir uma pessoa
+   (`needs_human`). A repetição foi parada a meio e não conta.
+
+O resto do protocolo não muda.

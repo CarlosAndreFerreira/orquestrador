@@ -111,12 +111,15 @@ def run_one(arm: str, tid: str, prefix: str) -> dict:
 
 def model_log(since: float, until: float) -> tuple[int, int]:
     """(requests of an agent, requests of another program) that the model server ended between two times. Agents use
-    only /v1/chat/completions, so a second program on that same path is not seen here."""
+    only /v1/chat/completions, so a second program on that same path is not seen here. orq itself ends a run by
+    unloading the models it loaded: a POST /api/generate without a prompt, answered in milliseconds. That is not
+    another program (amendment 4)."""
     r = subprocess.run(["journalctl", "-u", "ollama", "--since", f"@{int(since)}", "--until", f"@{int(until) + 1}",
                         "--no-pager", "-o", "cat"], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(f"cannot read the log of the model server: {r.stderr[-200:]}")
-    paths = re.findall(r'\[GIN\].*POST\s+"([^"]+)"', r.stdout)
+    rows = re.findall(r'\[GIN\].*?\|\s*\d+\s*\|\s*(\S+)\s*\|.*POST\s+"([^"]+)"', r.stdout)
+    paths = [p for took, p in rows if not (p == "/api/generate" and took.endswith(("ms", "µs")))]
     ours = paths.count("/v1/chat/completions")
     return ours, sum(p.startswith(("/api/chat", "/api/generate", "/api/embed", "/v1/")) for p in paths) - ours
 
