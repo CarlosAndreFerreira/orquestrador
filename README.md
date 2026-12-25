@@ -196,6 +196,7 @@ other ways to stop for a person are described below.
 
 - **Memory:** this machine has unified memory, so the CPU and GPU share 128 GB. Before a model is loaded,
   orq checks that `MemAvailable` covers what the model used last time (learned from Ollama), plus a reserve.
+  It never counts on less than the size of the model file, because Ollama can report too little.
   If there is not enough, orq unloads only models that **it** loaded and that are idle. It never unloads
   models used by Open WebUI or by your own sessions. If memory is still short, the task waits. At most
   `max_parallel` local rounds run at once on the whole machine, because memory bandwidth is the limit.

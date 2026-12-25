@@ -282,6 +282,14 @@ class MemoryTest(unittest.TestCase):
         m.learn("a")
         self.assertEqual(m.need("a"), 23 * GIB)
 
+    def test_a_learned_size_below_the_file_size_is_not_believed(self):
+        # Ollama 0.40.25 reported 2.1 GiB for gemma4:26b-a4b, which has 20.4 GiB on the GPU (2026-12-25)
+        m, o = self.mm({"a": int(2.1 * GIB)}, 30)    # 14 GiB free after the reserve; the file of "a" has 20
+        m.learn("a")
+        self.assertEqual(m.need("a"), 20 * GIB)
+        o._loaded.clear()
+        self.assertEqual(m.plan_evictions("a"), (False, []))
+
     def test_a_size_learned_at_a_smaller_context_is_not_used_for_a_larger_one(self):
         m, o = self.mm({"a": 21 * GIB}, 100)
         o.contexts["a"] = 32768

@@ -4,7 +4,8 @@ Rules:
 - Gate every model load on MemAvailable (/proc/meminfo), not on VRAM figures: on unified memory the GPU
   "VRAM" is ordinary RAM.
 - The memory a model needs = what it used last time it was loaded with the same context (learned from /api/ps),
-  or an estimate (file size x 1.25 + 4 GiB for the KV cache at 64k context) before the first such load.
+  or an estimate (file size x 1.25 + 4 GiB for the KV cache at 64k context) before the first such load. Never less
+  than the file size: /api/ps can report far too little (see `need`).
 - The context a model gets is the server's decision, not orq's: it is read after the load (see `load`).
 - Evict only models that orq itself loaded and that are idle. Open WebUI and the user's own OpenCode share
   this Ollama: their models are never unloaded. If memory is still short, the caller waits (queues).
@@ -125,16 +126,20 @@ class MemoryManager:
     def need(self, model: str) -> int:
         """Bytes to keep free for `model` at `self.context`. Sizes are learned per context ("model@context"). One
         learned at a larger context is enough; one learned at a smaller context is only a lower bound for the
-        estimate. Keys without a context (written before 2026-12-23) are ignored: nothing says what they measured."""
+        estimate. Keys without a context (written before 2026-12-23) are ignored: nothing says what they measured.
+
+        The file size is the floor. Ollama 0.40.25 leaves the main model out of the size of a model that comes with a
+        draft model: 2.1 GiB for gemma4:26b-a4b, which has 20.4 GiB on the GPU and a file of 17 (2026-12-25)."""
         sizes = {}
         for key, size in self._load()["sizes"].items():
             name, _, ctx = key.rpartition("@")
             if name == model and ctx.isdigit():
                 sizes[int(ctx)] = int(size)
         enough = [ctx for ctx in sizes if ctx >= self.context]
+        file_size = self.ollama.file_size(model)
         if enough:
-            return sizes[min(enough)]
-        return max([int(self.ollama.file_size(model) * 1.25 + 4 * GIB), *sizes.values()])
+            return max(sizes[min(enough)], file_size)
+        return max([int(file_size * 1.25 + 4 * GIB), *sizes.values()])
 
     def load(self, model: str) -> int:
         """Load `model` and return the context length Ollama gave it (0 = not reported). Call after `ensure`.
