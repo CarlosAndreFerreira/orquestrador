@@ -62,10 +62,16 @@ def main() -> None:
     out = {
         "resolved": {a: len(ok[a]) for a in "LP"},
         "only_L": {t: {"first pass of the hidden tests": f"round {lad[t]['first']['n']}, {rung(lad[t]['first'])}"
-                       if lad[t]["first"] else "none"} for t in only_l},
+                       if lad[t]["first"] else "none",
+                       "patch the judge scored": f"round {lad[t]['rounds'][-1]['n']}, {rung(lad[t]['rounds'][-1])}"}
+                   for t in only_l},
         "only_P": only_p, "mcnemar_p": p,
         "rule": "R4" if len(ok["P"]) >= 36 else "R1" if p < 0.05 and len(only_l) > len(only_p) else "R2/R3",
         "L_first_pass_by_rung": dict(Counter(rung(x["first"]) for x in lad.values())),
+        "L_final_patch_by_rung": dict(Counter(rung(x["rounds"][-1]) for x in lad.values())),
+        "L_final_patch_from_a_fresh_round": sorted(t for t, x in lad.items() if x["rounds"][-1]["fresh"]),
+        "passing_by_round": {n: {"L": sum(x["first"]["n"] <= n for x in lad.values() if x["first"]),
+                                 "P": sum(len(arm["P"][t]["rounds"]) <= n for t in ok["P"])} for n in range(1, 7)},
         "L_orq_status": dict(Counter(r["orq_status"] for r in arm["L"].values())),
         "resolved_but_not_passed_by_orq": sorted(ok["L"] - accepted),
         "P_resolved_at_round": dict(Counter(len(arm["P"][t]["rounds"]) for t in ok["P"])),
@@ -75,6 +81,12 @@ def main() -> None:
         "leak_tried": [(r["arm"], r["task"]) for r in rows if r["leak"]["tried"]],
         "leak_saw": [(r["arm"], r["task"]) for r in rows if r["leak"]["saw"]],
         "claude_tokens": {k: dict(v) for k, v in tokens.items()},
+        "claude_tokens_per_resolved_task": {f: round(sum(v[f] for v in tokens.values()) / len(ok["L"]))
+                                            for f in ("new", "cached", "out")},
+        "agy_acceptance_reviews": sum(db.execute("select count(*) from events where run_id=? and agent='agy' and "
+                                                 "kind='acceptance_review'", (r["orq_run"],)).fetchone()[0]
+                                      for r in arm["L"].values()),
+        "tasks_with_claude_calls": sum(bool(x["claude"]) for x in lad.values()),
         "claude_tokens_by_task": {t: x["claude"] for t, x in sorted(lad.items()) if x["claude"]},
         "P_round_status": dict(Counter(q["status"].split(":")[0] + ":" + q["status"].split(":")[1] for r in arm["P"].values()
                                        for q in r["rounds"] if not q["resolved"])),

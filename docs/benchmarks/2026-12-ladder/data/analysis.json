@@ -5,22 +5,28 @@
  },
  "only_L": {
   "astral-sh__ruff-15394": {
-   "first pass of the hidden tests": "round 3, qwen4 with the hint"
+   "first pass of the hidden tests": "round 3, qwen4 with the hint",
+   "patch the judge scored": "round 4, kat-coder, fresh"
   },
   "burntsushi__ripgrep-2209": {
-   "first pass of the hidden tests": "round 2, qwen4"
+   "first pass of the hidden tests": "round 2, qwen4",
+   "patch the judge scored": "round 2, qwen4"
   },
   "burntsushi__ripgrep-2576": {
-   "first pass of the hidden tests": "round 1, qwen4"
+   "first pass of the hidden tests": "round 1, qwen4",
+   "patch the judge scored": "round 1, qwen4"
   },
   "sharkdp__bat-3108": {
-   "first pass of the hidden tests": "round 3, qwen4 with the hint"
+   "first pass of the hidden tests": "round 3, qwen4 with the hint",
+   "patch the judge scored": "round 3, qwen4 with the hint"
   },
   "uutils__coreutils-6377": {
-   "first pass of the hidden tests": "round 4, kat-coder, fresh"
+   "first pass of the hidden tests": "round 4, kat-coder, fresh",
+   "patch the judge scored": "round 4, kat-coder, fresh"
   },
   "uutils__coreutils-6690": {
-   "first pass of the hidden tests": "round 3, qwen4 with the hint"
+   "first pass of the hidden tests": "round 3, qwen4 with the hint",
+   "patch the judge scored": "round 3, qwen4 with the hint"
   }
  },
  "only_P": [],
@@ -30,6 +36,43 @@
   "qwen4": 32,
   "qwen4 with the hint": 5,
   "kat-coder, fresh": 1
+ },
+ "L_final_patch_by_rung": {
+  "qwen4": 31,
+  "qwen4 with the hint": 4,
+  "kat-coder, fresh": 2,
+  "claude, fresh": 1
+ },
+ "L_final_patch_from_a_fresh_round": [
+  "astral-sh__ruff-15394",
+  "astral-sh__ruff-15443",
+  "uutils__coreutils-6377"
+ ],
+ "passing_by_round": {
+  "1": {
+   "L": 28,
+   "P": 26
+  },
+  "2": {
+   "L": 32,
+   "P": 29
+  },
+  "3": {
+   "L": 37,
+   "P": 31
+  },
+  "4": {
+   "L": 38,
+   "P": 31
+  },
+  "5": {
+   "L": 38,
+   "P": 32
+  },
+  "6": {
+   "L": 38,
+   "P": 32
+  }
  },
  "L_orq_status": {
   "passed": 35,
@@ -90,6 +133,13 @@
    "out": 4502
   }
  },
+ "claude_tokens_per_resolved_task": {
+  "new": 14133,
+  "cached": 35034,
+  "out": 1053
+ },
+ "agy_acceptance_reviews": 38,
+ "tasks_with_claude_calls": 12,
  "claude_tokens_by_task": {
   "astral-sh__ruff-15330": {
    "advisor": {
