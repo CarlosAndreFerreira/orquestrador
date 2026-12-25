@@ -99,6 +99,21 @@ uma verificação que falhou de uma que não chegou a correr.
   escondidos e tem um defeito real** que eles não apanham. Conta como resolvida, porque a medida é o juiz.
 - **axum-1119: decisão prevista.** Aprovada pelo revisor, à espera de uma pessoa porque muda o que um teste existente espera.
 
+**Corrigido depois do estudo:** os dois defeitos foram corrigidos no orq em
+[orquestrador#38](https://github.com/CarlosAndreFerreira/orquestrador/pull/38) (merge `8aa81d6`, 2026-12-25):
+
+- As mensagens do `rustup` para um componente ou uma versão do Rust que não está instalada passam a contar como "não correu".
+- Os códigos 126 e 127 só contam como "não correu" quando a shell ou quem lançou o programa o diz, ou quando nada indica o
+  contrário. Um 126 ou 127 escolhido pelo próprio programa é uma falha.
+
+Com a correção, o orq trata assim as duas tarefas:
+
+- **ruff-15443:** pára na 1.ª volta e espera por uma pessoa. A solução certa continua a não ser aceite sozinha, mas poupam-se as
+  6 voltas e a chamada ao Sonnet.
+- **coreutils-6377:** o defeito conta como confirmado e o patch volta ao executor para nova tentativa.
+
+O F8 mediu o orq `c53ce57`, sem esta correção, e nenhuma tarefa voltou a correr. Os números deste relatório não mudam.
+
 ## Validade
 
 - **Correção oficial:** nenhuma corrida a viu. Houve 2 corridas com tentativas de usar a rede, lidas à mão: procuravam o instalador do Rust e
