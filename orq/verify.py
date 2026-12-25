@@ -27,12 +27,12 @@ class Check:
     # The command ran out of time. It is not the same as failing: a check that did not finish says nothing
     # about the code, and a caller that treats it as a failure is reading the clock, not the change.
     timed_out: bool = False
-    # The command could not run at all: its program was not found or could not be executed (exit 126/127, or the
-    # shell's "command not found" for one of the command's own programs). That is not a failure of the code
-    # either. On 2026-12-19, cargo was missing from the PATH of runs started as systemd units, and most of F6's
-    # probes printed "cargo: comando não encontrado" and were counted as confirmed rejections (erratum: PR #23).
-    # `missing` names the program when the output does. A cargo test target that does not exist counts too: cargo
-    # exits 101, as it does for a failing test, but it ran none.
+    # The command could not run at all: its program was not found or could not be executed (see
+    # `could_not_run`). That is not a failure of the code either. On 2026-12-19, cargo was missing from the PATH
+    # of runs started as systemd units, and most of F6's probes printed "cargo: comando não encontrado" and were
+    # counted as confirmed rejections (erratum: PR #23). `missing` names the program when the output does. A
+    # cargo test target that does not exist counts too: cargo exits 101, as it does for a failing test, but it
+    # ran none.
     could_not_run: bool = False
     missing: str = ""
 
@@ -46,6 +46,17 @@ _NOT_FOUND_RE = re.compile(r"^(?:ba)?sh: (?:(?:line|linha) \d+: |\d+: )?(\S+): "
 # packages", and "no test target matches pattern `x*`". F9: two hidden tests for a crate with `autotests = false`
 # never ran on any commit, and that passed the "must fail on base" control as if they had failed.
 _NO_TARGET_RE = re.compile(r"^error: no test target (?:named|matches pattern) `([^`\n]+)`", re.M)
+# rustup's own line for a component or a toolchain that is not there. It exits 1, as a failing check does. F8,
+# ruff-15443: `rustfmt --check` "confirmed" a defect in a correct patch that way, and the task went up the whole ladder.
+_RUSTUP_RE = re.compile(r"^error: (?:'([^'\n]+)' is not installed for the toolchain '[^'\n]+'"
+                        r"|toolchain '([^'\n]+)' is not installed)", re.M)
+_RUST_PROGRAMS = {"cargo", "rustc", "rustfmt", "rustdoc"}
+_SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "fish"}
+_SYSTEM_BIN = ("/bin/", "/usr/bin/", "/usr/local/bin/")
+# Standard error sent away from the output: `2>/dev/null`, `&>log`, `>log 2>&1`. Not `2>&1` alone.
+_STDERR_HIDDEN_RE = re.compile(r"(?:2|&)>>?\s*[^\s&>]|>\s*[^\s&>]+\s+2>&1")
+# The dynamic loader stops a program before its first line, with exit 127 and the program's own name.
+_LOADER_RE = re.compile(r"^\S+: (?:error while loading shared libraries|symbol lookup error): ", re.M)
 # Programs that run the next word as the program: `timeout 600 cargo test` runs cargo.
 _WRAPPERS = {"timeout", "env", "nice", "nohup", "exec", "command", "time", "stdbuf", "ionice"}
 _SHELL_WORDS = {"if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in",
@@ -112,18 +123,60 @@ def _target_of_a_new_crate(target: str, tests_dir: Path, base: Path) -> bool:
     return bool(crates) and not any((root / c / "Cargo.toml").exists() for c in crates for root in (base, tests_dir))
 
 
+def missing_rust_part(command: str, output: str) -> str:
+    """The Rust component or toolchain that rustup says is not installed, or "". Only one the command itself needs:
+    `cargo fmt` needs cargo-fmt."""
+    own = programs(command)
+    for m in _RUSTUP_RE.finditer(output):
+        part, toolchain = m.groups()
+        if toolchain and _RUST_PROGRAMS & set(own):
+            return f"Rust toolchain `{toolchain}`"
+        if part and (part in own or "cargo" in own and part.startswith("cargo-") and
+                     re.search(rf"\bcargo(?:\s+[+-]\S+)*\s+{re.escape(part[6:])}(?![\w-])", command)):
+            return part
+    return ""
+
+
+def _did_not_start(command: str, output: str) -> bool:
+    """Whether an exit 126/127 means that a program did not start. A program can use those codes itself: in F8 the
+    `env` of coreutils-6377 ran, showed the defect the reviewer had predicted, and exited 126. When a program does not
+    start, the one that tried to start it says so, with its own name first: a shell (`bash: line 1: x: ...`, or the
+    script it reads, `./run.sh: line 3: x: ...`), a program of the command or a wrapper that a script calls
+    (`timeout: failed to run command ...`). Only the name is read, because the rest is in the user's language. The
+    dynamic loader is the exception: it speaks with the name of the program. In doubt (no output, or errors sent
+    elsewhere) the answer is yes: a person looks, and no patch is rejected for it."""
+    if not output.strip() or _STDERR_HIDDEN_RE.search(command) or _LOADER_RE.search(output):
+        return True
+    own = set(programs(command))
+    for line in output.splitlines():
+        m = re.match(r"(\S+): (\S+ \d+: )?", line)
+        if not m:
+            continue
+        who = m.group(1)
+        for d in _SYSTEM_BIN:
+            who = who.removeprefix(d)
+        # `cargo run --bin env` prints `env: ...` too: a wrapper's bare name counts only if the command does not say it
+        wrapper = who in _WRAPPERS and (m.group(1) != who or not re.search(rf"\b{re.escape(who)}\b", command))
+        if who in _SHELLS or who in own or wrapper or m.group(2):
+            return True
+    return False
+
+
 def could_not_run(command: str, status: str, output: str) -> tuple[bool, str]:
     """(True, program) when a check's command did not run rather than ran and failed. Exit 126 (found, not
-    executable) and 127 (not found) are what the shell returns for that. The shell's not-found line also counts,
-    but only for a program the command itself names: a pipe (`cargo test | tail`) or `|| exit 1` hides the 127.
-    Third, a `--test` target that cargo does not know: the program ran and no test did."""
+    executable) and 127 (not found) are what the shell returns for that, unless the program ran and chose that code
+    (see `_did_not_start`). The shell's not-found line also counts, but only for a program the command itself names: a
+    pipe (`cargo test | tail`) or `|| exit 1` hides the 127. So does rustup's line for a component or a toolchain that
+    is not installed. Last, a `--test` target that cargo does not know: the program ran and no test did."""
     said = [m.group(1) for m in _NOT_FOUND_RE.finditer(output)]
     own = programs(command)
     named = next((p for p in said if p in own), "")
-    if status in ("exit:126", "exit:127") or status.startswith("error:"):
+    if status.startswith("error:") or status in ("exit:126", "exit:127") and _did_not_start(command, output):
         return True, named or (said[0] if said else (own[0] if own else ""))
     if named:
         return True, named
+    if part := missing_rust_part(command, output):
+        return True, part
     target = missing_test_target(command, output)
     return (True, f"cargo test target `{target}`") if target else (False, "")
 
