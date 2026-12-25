@@ -1,13 +1,13 @@
 [2026-12-23 00:13:26] queued
-/home/carlos-andr-ferreira/.cargo/bin/cargo
-/home/carlos-andr-ferreira/.npm-global/bin/pi
-/home/carlos-andr-ferreira/.local/bin/claude
-/home/carlos-andr-ferreira/.local/bin/agy
+~/.cargo/bin/cargo
+~/.npm-global/bin/pi
+~/.local/bin/claude
+~/.local/bin/agy
 /usr/bin/bwrap
 /usr/bin/ollama
 [2026-12-23 12:55:46] the model is free
 every frozen file matches
-orq c53ce57b5187 at /home/carlos-andr-ferreira/AI_PROJECTS/orquestrador-ladder2; 4 tasks; feedback: 'Hidden acceptance tests failed. Re-read the criteria, especially edge cases.'
+orq c53ce57b5187 at ~/AI_PROJECTS/orquestrador-ladder2; 4 tasks; feedback: 'Hidden acceptance tests failed. Re-read the criteria, especially edge cases.'
 [12:55:47] P nushell__nushell-13605
 [12:55:47] another program uses the model server; waiting
 [12:56:47] another program uses the model server; waiting
