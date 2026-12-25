@@ -1334,6 +1334,45 @@ class CouldNotRunTest(unittest.TestCase):
             ("cargo test --test hidden", "exit:101", "error: no test target named `hid`.", (False, "")),
             ("cargo test --test hid", "exit:101", "left: \"error: no test target named `hid`.\"", (False, "")),
             ("cargo test --test hid", "exit:101", "error[E0425]: cannot find function `f`", (False, "")),
+            # F8, ruff-15443: rustup has no such component for the toolchain, and says so with exit 1
+            ("rustfmt --check src/a.rs", "exit:1",
+             "error: 'rustfmt' is not installed for the toolchain '1.84.1-x86_64-unknown-linux-gnu'.\nhelp: run",
+             (True, "rustfmt")),
+            ("cargo +1.84.1 fmt --check", "exit:1", "error: 'cargo-fmt' is not installed for the toolchain '1.84.1'.",
+             (True, "cargo-fmt")),
+            ("cargo test", "exit:1", "error: toolchain '1.11.1-x86_64-unknown-linux-gnu' is not installed\nhelp: run",
+             (True, "Rust toolchain `1.11.1-x86_64-unknown-linux-gnu`")),
+            # not the program this command asks for, or a test that prints rustup's text
+            ("cargo test fmt", "exit:101", "error: 'cargo-clippy' is not installed for the toolchain '1.84.1'.",
+             (False, "")),
+            ("cargo test", "exit:101", "left: \"error: toolchain '1.11.1' is not installed\"", (False, "")),
+            ("python3 t.py", "exit:1", "error: toolchain '1.11.1' is not installed", (False, "")),
+            # F8, coreutils-6377: the program under test ran and exited 126 by itself, as `env` does
+            ("cargo run -q -p uu_env --bin env -- --ignore-signal true", "exit:126",
+             "/w/target/debug/env: unknown error: Os { code: 10, message: \"No child processes\" }", (False, "")),
+            ("cargo build && ./target/debug/env --ignore-signal true", "exit:126",
+             "./target/debug/env: unknown error: Os { code: 10 }", (False, "")),
+            ("cargo run --bin env -- nope", "exit:127", "env: 'nope': No such file or directory", (False, "")),
+            # the shell, a wrapper or a script's shell says that it could not start something, in any language
+            ("/bin/sh -c nope", "exit:127", "/bin/sh: linha 1: nope: comando não encontrado", (True, "")),
+            ("./x", "exit:126", "bash: ./x: /nao/existe: interpretador errado: Ficheiro ou pasta inexistente",
+             (True, "")),
+            ("timeout 5 nope", "exit:127", "timeout: falha ao executar o comando \"nope\": Ficheiro inexistente",
+             (True, "timeout")),
+            ("/usr/bin/env nope", "exit:127", "/usr/bin/env: 'nope': No such file or directory", (True, "")),
+            ("npm test", "exit:127", "> jest\n\nsh: 1: jest: not found", (True, "jest")),
+            ("./run.sh", "exit:127", "start\n./run.sh: line 3: nope: command not found", (True, "")),
+            # the dynamic loader speaks with the program's own name; and a wrapper that a script calls
+            ("cargo run -q", "exit:127", "/w/target/debug/x: error while loading shared libraries: libssl.so.3: "
+             "cannot open shared object file: No such file or directory", (True, "cargo")),
+            ("cargo run -q", "exit:127", "/w/target/debug/x: symbol lookup error: /w/libz.so: undefined symbol: f",
+             (True, "cargo")),
+            ("./run.sh", "exit:127", "timeout: failed to run command 'nope': No such file or directory", (True, "")),
+            # nothing says that it ran: the message may be hidden
+            ("cargo test", "exit:127", "", (True, "cargo")),
+            ("echo a; nope 2>/dev/null", "exit:127", "a", (True, "echo")),
+            ("echo a; nope >log 2>&1", "exit:127", "a", (True, "echo")),
+            ("echo a; nope 2>&1", "exit:127", "a\nbash: line 1: nope: command not found", (True, "nope")),
             # a program the task has to write: failing without it is a real failure
             ("cargo test --bin new", "exit:101", "error: no bin target named `new`.", (False, "")),
         ]
@@ -1350,6 +1389,16 @@ class CouldNotRunTest(unittest.TestCase):
         failed = verify.probe(self.repo, "python3 -c 'raise SystemExit(1)'", timeout=30, sandboxed=self.sb)
         self.assertFalse(failed.ok)
         self.assertFalse(failed.could_not_run, "a program that ran and failed is a failure")
+
+    def test_probe_of_a_program_that_exits_126_by_itself_is_a_failure(self):
+        cmd = "printf '#!/bin/sh\\necho \"$0: unknown error\" >&2; exit 126\\n' > env; chmod +x env; ./env true"
+        r = verify.probe(self.repo, cmd, timeout=30, sandboxed=self.sb)
+        self.assertIn("[exit:126]", r.output)
+        self.assertFalse(r.ok)
+        self.assertFalse(r.could_not_run, r.output)
+        gone = verify.probe(self.repo, cmd.replace("chmod +x", "chmod -x"), timeout=30, sandboxed=self.sb)
+        self.assertIn("[exit:126]", gone.output)
+        self.assertTrue(gone.could_not_run, gone.output)
 
     def test_acceptance_that_cannot_run_does_not_pass_the_base_control(self):
         acc = Path(tempfile.mkdtemp()) / "acc"
