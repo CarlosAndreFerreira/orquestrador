@@ -169,3 +169,172 @@ O que o `--check` diz nos três casos, para não haver dúvida sobre qual é qua
 
 No `data/FROZEN` mudou outra vez **uma linha e só uma**, o hash do próprio `code/freeze.py`, calculado à mão. A
 linha `orq-tree` continua por tocar, pela mesma razão da emenda 1.
+
+## Emenda 3, 2026-12-22: os agentes deixam de chegar à correção oficial
+
+**Estado: aceite pelo utilizador e congelada a 2026-12-23, antes de qualquer resultado (`data/FROZEN`).** Não há corrida principal da F8.
+Há dois pilotos: o de 2026-12-13, inválido por falta do `cargo`, e o de 2026-12-21, com 8 em 8 resolvidas. Neste
+último, 4 das 8 corridas viram a correção oficial, 3 pela internet e 1 pelo registo local do cargo. No F5 foram 39 de
+190 (ver a errata do F5). Os dois pilotos ficam em `data/` e não contam.
+
+### O que muda
+
+| Porta | Antes | Agora |
+|---|---|---|
+| Rede | aberta | só o modelo, nos dois braços (`sandbox.network = "model"`). O juiz e os testes escondidos ficam como estavam |
+| Objetos do git | o clone trazia todos, incluindo o commit da correção | só o commit base e os antecessores |
+| Registo do cargo | versões posteriores do axum, tokio, globset e outros à vista | escondidas aos agentes. A axum 0.6.20, de que duas tarefas de axum dependem, fica só com o manifesto, o `build.rs` e o `lib.rs` |
+| Pasta de compilação | a do F5, com os testes escondidos **e a correção de referência** já compilados | os agentes recebem uma feita só a partir da base; a do F5 fica para o juiz e para a aceitação do L, que os agentes não veem |
+| Nomes | a pasta da corrida tinha o número do PR | um código sem significado |
+| Prompt | nada | uma frase, igual nos dois braços: não procurar a correção na web, no git, nas caches nem na compilação |
+
+O código está em `code/closed.py`. O `common.py` e o `run_f5.py` não mudam.
+
+### O que se verifica, e quando
+
+- **Antes de cada corrida**, de dentro do sandbox do agente, com as definições do próprio braço: a rede não responde, o
+  clone não tem commits posteriores, nenhuma linha da correção aparece nas versões do projeto no registo, e a pasta de
+  compilação não tem o nome de nenhum teste escondido novo. Se alguma falhar, ou se a própria verificação não correr,
+  o estudo **pára**.
+- **Antes do piloto e da corrida principal** (`--prep`): em cada tarefa, a base falha e a correção de referência passa,
+  no juiz e também na aceitação do orq (`data/controls-closed.jsonl`). E o agente, já fechado, consegue compilar a base
+  depois de mexer num ficheiro: o juiz e o gate não têm nada escondido, por isso não o mostravam. Um `cargo` que só
+  falha para o agente parece um modelo fraco, como no piloto de 2026-12-13.
+- **Depois de cada corrida:** `upstream_access.py` lê os registos dos executores e, no L, também as conversas do advisor
+  e dos revisores Claude, e escreve o resultado na linha da corrida (`leak`).
+
+**Corrida que, mesmo assim, viu a correção:** lê-se o registo à mão. Se for verdade, fecha-se a porta e **os dois braços
+dessa tarefa** voltam a correr. A corrida anterior fica guardada e o relatório conta-a. Uma tentativa sem resultado
+fica registada e não muda nada.
+
+**O servidor do modelo é só do estudo.** Cada corrida espera até nenhum outro programa o usar, e no fim lê o registo do
+servidor. Se outro programa o usou entretanto, a corrida fica guardada à parte (`*.shared.jsonl`) e repete-se. Num
+ensaio de 2026-12-22 outra experiência baixou o modelo de cerca de 55 para menos de 1 token por segundo, e três voltas
+foram cortadas sem nenhuma edição. O registo distingue os programas pelo endereço do pedido: um que use o mesmo que os
+agentes (`/v1/chat/completions`) não é detetado durante a corrida, só antes dela.
+
+### O orq em teste muda
+
+O `LADDER_ORQ` passa a `~/AI_PROJECTS/orquestrador-ladder2`, em `c53ce57`, com o mesmo código do `main` depois do PR 32 (`1c6af55`). Além do sandbox, traz tudo o
+que entrou no orq desde o `772ac57` (um comando que não pôde correr já não conta como prova, um alvo de teste do cargo que
+não existe também não, e o Claude instalado na HOME). Com a rede fechada, o `agy` deixa de ser o advisor de reserva e de rever código, porque a pesquisa dele corre na
+Google. Continua a ler os testes escondidos, o que não chega ao executor. As revisões passam para o Claude, e um patch
+escrito pelo Sonnet fica sem revisor de outra família; o juiz avalia-o na mesma. **Os tokens do Claude no L sobem um
+pouco por isso** e a contagem separa-os por tipo de chamada.
+
+Essa correção: os controlos desta emenda mostraram que a aceitação do orq recusava a correção de referência em 6 tarefas
+do ruff. O caminho da pasta temporária fica compilado nos testes, e com uma pasta de compilação própria
+(`acceptance_rw`) o teste da vez seguinte procurava uma pasta que já não existia. No F5 não houve efeito: nas 38
+corridas do braço A1, o resultado do orq é igual ao do juiz.
+
+### O que não muda
+
+O `data/FROZEN` passa a ter também o hash das emendas, porque esta muda o protocolo.
+
+As perguntas, os dois braços, as 38 tarefas, as voltas, a ordem sorteada, o teste estatístico e as regras R1 a R4.
+
+A estimativa de tempo da secção 9 (40 a 50 horas) vem do F5, em que parte das tarefas se resolveu à 1.ª volta por o
+modelo ver a correção. Com as portas fechadas pode ser mais.
+
+### Ameaças à validade novas
+
+6. **Recomeçar ou continuar.** O P continua sempre a partir do código da volta falhada. O L tem degraus que recomeçam da
+   base (`fresh`). Se o L ganhar, parte do ganho pode vir de recomeçar e não da escada. Há um sinal disso em modelos
+   pequenos: em problemas curtos de Python, com 1,5B e 3B, tentar de novo do zero bateu mostrar ao modelo o código
+   falhado por 6 a 7 pontos, e com 7B a diferença foi menor ([arXiv 2607.26117](https://arxiv.org/abs/2607.26117)). Não
+   se sabe se vale para um agente num repositório. O relatório separa o que o L resolveu em degraus que recomeçam.
+   Um terceiro braço (P a recomeçar da base em cada volta) responderia a isto; não está no estudo.
+7. **A memória do modelo.** Fechar as portas não apaga o que o modelo viu no treino.
+8. **O programa instalado.** O sistema pode ter o `rg` ou o `bat` numa versão com a correção. Mostra o comportamento, não o
+   código.
+
+### De onde vem
+
+- Rede só para o modelo, sem o commit da correção no git, registos lidos no fim: SWE-Bench Pro V2
+  ([arXiv 2610.24206](https://arxiv.org/abs/2610.24206)) e
+  [Cursor](https://cursor.com/blog/reward-hacking-coding-benchmarks).
+- Cortar a rede não chega, porque há artefactos locais, e a frase no prompt reduz as tentativas:
+  [arXiv 2609.06780](https://arxiv.org/abs/2609.06780).
+- Avaliar num ambiente separado do agente é o que mais fecha, e uma verificação que falha não pode contar como passada:
+  BenchShield ([arXiv 2609.11028](https://arxiv.org/abs/2609.11028)).
+
+## Emenda 4, 2026-12-23: o pedido com que o orq liberta a memória não é outro programa
+
+**Estado: aceite pelo utilizador e congelada a 2026-12-23, com a corrida principal começada.** Quando foi escrita havia 4
+corridas aceites (ruff-15309 e ruff-15330, nos dois braços, todas resolvidas), que não mudam.
+
+No fim de uma corrida, o orq liberta da memória os modelos que ele próprio carregou, com um `POST /api/generate` sem prompt,
+respondido em milissegundos. A verificação da emenda 3 contou-o como outro programa no servidor do modelo. Assim, todas as
+corridas do L que chegassem ao kat-coder ou ao gemma4 eram rejeitadas e repetidas, e à terceira o estudo parava. Repetir só
+as corridas longas do L também o favorecia, porque lhe dava novas tentativas.
+
+**O que muda:**
+1. O `model_log` ignora um `/api/generate` respondido em menos de 1 segundo. Os outros pedidos contam como antes. No registo
+   de 2026-12-23, a corrida afetada passa de 1 pedido alheio para 0, e os 15 do fim do ReqFork continuam a ser apanhados.
+2. A primeira corrida do L em ruff-15394, rejeitada só por esse pedido, conta e passa para `results.jsonl`. **O resultado já
+   era conhecido quando isto se decidiu:** resolvida segundo o juiz, na 7.ª volta, pelo Sonnet, com o orq a pedir uma pessoa
+   (`needs_human`). A repetição foi parada a meio e não conta.
+
+O resto do protocolo não muda.
+
+## Emenda 5, 2026-12-23: contexto de 131072 tokens, e a corrida principal recomeça
+
+**Estado: aceite pelo utilizador e congelada a 2026-12-23**, com a corrida principal parada e antes de qualquer corrida com 131072.
+
+### O que estava errado
+
+O Pi e o orq contam com um contexto de 131072 tokens, como no F5. Desde 2026-12-16 o servidor do modelo dá 32768 por omissão, e
+a preparação não o verificou. Quando a conversa chega ao limite, o servidor corta a resposta. O Pi só então resume a conversa e
+continua. Um agente que tem de perder a memória a meio por uma definição errada não mede nem o orq nem o ciclo simples.
+
+Das 11 corridas aceites, 6 tiveram respostas cortadas, 10 ao todo:
+
+| Tarefa | L | P |
+|---|---|---|
+| ruff-15309 | 1 corte, resolvida | 1 corte, resolvida |
+| ruff-15330 | 1 corte, resolvida | 1 corte, resolvida |
+| ruff-15394 | 2 cortes, resolvida | 4 cortes, **não resolvida** |
+| ruff-15443, ruff-15543 | 0, resolvidas | 0, resolvidas |
+| ruff-15626 | 0, resolvida | não acabou |
+
+### O que muda
+
+1. **Contexto de 131072 nos três modelos da escada**, nos dois braços. Cada modelo corre por uma etiqueta própria
+   (`<modelo>-f8ctx128k`), que só acrescenta `num_ctx 131072`; os pesos e os outros parâmetros são os mesmos. O servidor não
+   muda, para não alterar outros estudos na mesma máquina.
+2. **A corrida principal recomeça do zero, com as 76 corridas.** As 11 já feitas, e a rejeitada, ficam em
+   `data/results-ctx32k-2026-12-23.*` e não entram na análise. O relatório conta-as. Aproveitar só as que não tiveram cortes
+   seria escolher corridas depois de ver o resultado, e favorecia as tarefas fáceis.
+3. **Verificação antes de cada arranque** (`check_server`, `check_models`). A corrida não começa se:
+   - as definições do servidor ou a versão dele não forem as da tabela abaixo, ou tiverem mudado sem reiniciar o servidor;
+   - os modelos não forem os mesmos (pelo `digest`);
+   - uma etiqueta tiver outro parâmetro diferente, ou não carregar com 131072.
+4. **Verificação em cada corrida.** A linha do resultado passa a ter o contexto e o número de respostas cortadas (`cuts`). O
+   relatório mostra os cortes por braço. Com 131072 um corte continua a ser possível, e conta como comportamento do agente.
+5. **Deteção de outro programa mais apertada.** Um pedido com outro contexto conta como alheio, e a corrida não começa com um
+   modelo de outro programa carregado. Fica por detetar, durante a corrida, um programa que use o mesmo endereço e o mesmo
+   contexto. Se o modelo dele ainda estiver carregado no fim, a corrida é rejeitada.
+
+### O que fica diferente do F5
+
+| Definição | F5 | F8 |
+|---|---|---|
+| Contexto | 131072 | 131072 (pela etiqueta) |
+| Cache KV | `q8_0` | `f16`, mais precisa |
+| `OLLAMA_NUM_PARALLEL` | 2 | 1 |
+| `OLLAMA_MAX_LOADED_MODELS` | 2 | 1 |
+| `OLLAMA_KEEP_ALIVE` | 30 min | 10 min |
+| `OLLAMA_FLASH_ATTENTION` | 1 | 1 |
+| Ollama | 0.40.21 | 0.40.25 |
+
+São iguais para o L e para o P, por isso não afetam a comparação entre os dois. Afetam os tempos: com um só modelo carregado de
+cada vez, o L espera mais quando muda de modelo. Os números do F8 não se comparam diretamente com os do F5, que já não eram
+comparáveis por causa da rede aberta.
+
+### O que não muda
+
+As perguntas, os dois braços, as 38 tarefas, as voltas, a ordem sorteada, o orq em teste (`c53ce57`), o teste estatístico, as
+regras R1 a R4 e as emendas 3 e 4. Os controlos de `data/controls-closed.jsonl` continuam válidos: não usam nenhum modelo.
+
+**Os resultados das 11 corridas já eram conhecidos quando esta emenda foi escrita:** L 6 em 6, P 4 em 5. A única diferença entre
+os braços, ruff-15394, era a favor do orq, e deixa de contar.

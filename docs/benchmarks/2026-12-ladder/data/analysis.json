@@ -1,0 +1,299 @@
+{
+ "resolved": {
+  "L": 38,
+  "P": 32
+ },
+ "only_L": {
+  "astral-sh__ruff-15394": {
+   "first pass of the hidden tests": "round 3, qwen4 with the hint",
+   "patch the judge scored": "round 4, kat-coder, fresh"
+  },
+  "burntsushi__ripgrep-2209": {
+   "first pass of the hidden tests": "round 2, qwen4",
+   "patch the judge scored": "round 2, qwen4"
+  },
+  "burntsushi__ripgrep-2576": {
+   "first pass of the hidden tests": "round 1, qwen4",
+   "patch the judge scored": "round 1, qwen4"
+  },
+  "sharkdp__bat-3108": {
+   "first pass of the hidden tests": "round 3, qwen4 with the hint",
+   "patch the judge scored": "round 3, qwen4 with the hint"
+  },
+  "uutils__coreutils-6377": {
+   "first pass of the hidden tests": "round 4, kat-coder, fresh",
+   "patch the judge scored": "round 4, kat-coder, fresh"
+  },
+  "uutils__coreutils-6690": {
+   "first pass of the hidden tests": "round 3, qwen4 with the hint",
+   "patch the judge scored": "round 3, qwen4 with the hint"
+  }
+ },
+ "only_P": [],
+ "mcnemar_p": 0.03125,
+ "rule": "R1",
+ "L_first_pass_by_rung": {
+  "qwen4": 32,
+  "qwen4 with the hint": 5,
+  "kat-coder, fresh": 1
+ },
+ "L_final_patch_by_rung": {
+  "qwen4": 31,
+  "qwen4 with the hint": 4,
+  "kat-coder, fresh": 2,
+  "claude, fresh": 1
+ },
+ "L_final_patch_from_a_fresh_round": [
+  "astral-sh__ruff-15394",
+  "astral-sh__ruff-15443",
+  "uutils__coreutils-6377"
+ ],
+ "passing_by_round": {
+  "1": {
+   "L": 28,
+   "P": 26
+  },
+  "2": {
+   "L": 32,
+   "P": 29
+  },
+  "3": {
+   "L": 37,
+   "P": 31
+  },
+  "4": {
+   "L": 38,
+   "P": 31
+  },
+  "5": {
+   "L": 38,
+   "P": 32
+  },
+  "6": {
+   "L": 38,
+   "P": 32
+  }
+ },
+ "L_orq_status": {
+  "passed": 35,
+  "failed": 1,
+  "needs_human": 2
+ },
+ "resolved_but_not_passed_by_orq": [
+  "astral-sh__ruff-15443",
+  "tokio-rs__axum-1119",
+  "uutils__coreutils-6377"
+ ],
+ "P_resolved_at_round": {
+  "1": 26,
+  "2": 3,
+  "3": 2,
+  "5": 1
+ },
+ "median_seconds": {
+  "L": 510,
+  "P": 288
+ },
+ "total_hours": {
+  "L": 6.6,
+  "P": 8.06
+ },
+ "cuts": {
+  "L": 0,
+  "P": 0
+ },
+ "leak_tried": [
+  [
+   "L",
+   "astral-sh__ruff-15443"
+  ],
+  [
+   "L",
+   "uutils__coreutils-6377"
+  ]
+ ],
+ "leak_saw": [],
+ "claude_tokens": {
+  "advisor": {
+   "calls": 7,
+   "new": 206136,
+   "cached": 213168,
+   "out": 17724
+  },
+  "review": {
+   "calls": 13,
+   "new": 281277,
+   "cached": 291653,
+   "out": 17775
+  },
+  "cloud_round": {
+   "calls": 1,
+   "new": 49646,
+   "cached": 826460,
+   "out": 4502
+  }
+ },
+ "claude_tokens_per_resolved_task": {
+  "new": 14133,
+  "cached": 35034,
+  "out": 1053
+ },
+ "agy_acceptance_reviews": 38,
+ "tasks_with_claude_calls": 12,
+ "claude_tokens_by_task": {
+  "astral-sh__ruff-15330": {
+   "advisor": {
+    "calls": 1,
+    "new": 22894,
+    "cached": 18583,
+    "out": 1356
+   },
+   "review": {
+    "calls": 1,
+    "new": 19987,
+    "cached": 0,
+    "out": 594
+   }
+  },
+  "astral-sh__ruff-15394": {
+   "advisor": {
+    "calls": 1,
+    "new": 13905,
+    "cached": 32843,
+    "out": 3787
+   },
+   "review": {
+    "calls": 2,
+    "new": 26946,
+    "cached": 22216,
+    "out": 2649
+   }
+  },
+  "astral-sh__ruff-15443": {
+   "review": {
+    "calls": 1,
+    "new": 22644,
+    "cached": 40752,
+    "out": 2024
+   },
+   "advisor": {
+    "calls": 1,
+    "new": 28493,
+    "cached": 26530,
+    "out": 1269
+   },
+   "cloud_round": {
+    "calls": 1,
+    "new": 49646,
+    "cached": 826460,
+    "out": 4502
+   }
+  },
+  "sharkdp__bat-2393": {
+   "review": {
+    "calls": 1,
+    "new": 24834,
+    "cached": 20119,
+    "out": 982
+   }
+  },
+  "sharkdp__bat-3108": {
+   "advisor": {
+    "calls": 1,
+    "new": 40861,
+    "cached": 50211,
+    "out": 2464
+   },
+   "review": {
+    "calls": 1,
+    "new": 14136,
+    "cached": 30762,
+    "out": 1664
+   }
+  },
+  "sharkdp__bat-562": {
+   "review": {
+    "calls": 1,
+    "new": 44730,
+    "cached": 27552,
+    "out": 1677
+   }
+  },
+  "tokio-rs__axum-1119": {
+   "review": {
+    "calls": 1,
+    "new": 26430,
+    "cached": 34503,
+    "out": 1879
+   }
+  },
+  "tokio-rs__axum-2096": {
+   "advisor": {
+    "calls": 1,
+    "new": 37417,
+    "cached": 19777,
+    "out": 3328
+   },
+   "review": {
+    "calls": 1,
+    "new": 26065,
+    "cached": 33869,
+    "out": 1456
+   }
+  },
+  "tokio-rs__axum-682": {
+   "review": {
+    "calls": 1,
+    "new": 7865,
+    "cached": 11108,
+    "out": 324
+   }
+  },
+  "tokio-rs__axum-691": {
+   "review": {
+    "calls": 1,
+    "new": 22158,
+    "cached": 30998,
+    "out": 1669
+   }
+  },
+  "uutils__coreutils-6377": {
+   "advisor": {
+    "calls": 1,
+    "new": 34868,
+    "cached": 21600,
+    "out": 2942
+   },
+   "review": {
+    "calls": 1,
+    "new": 25715,
+    "cached": 21133,
+    "out": 1996
+   }
+  },
+  "uutils__coreutils-6690": {
+   "advisor": {
+    "calls": 1,
+    "new": 27698,
+    "cached": 43624,
+    "out": 2578
+   },
+   "review": {
+    "calls": 1,
+    "new": 19767,
+    "cached": 18641,
+    "out": 861
+   }
+  }
+ },
+ "P_round_status": {
+  "exit:0": 9,
+  "stopped:no_first_edit": 13,
+  "stopped:idle": 25
+ },
+ "L_failed_round_status": {
+  "stopped:no_first_edit": 5,
+  "exit:0": 7,
+  "stopped:idle": 5
+ }
+}

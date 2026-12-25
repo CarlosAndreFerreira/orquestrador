@@ -1,0 +1,28 @@
+[2026-12-23 00:13:26] queued
+/home/carlos-andr-ferreira/.cargo/bin/cargo
+/home/carlos-andr-ferreira/.npm-global/bin/pi
+/home/carlos-andr-ferreira/.local/bin/claude
+/home/carlos-andr-ferreira/.local/bin/agy
+/usr/bin/bwrap
+/usr/bin/ollama
+[2026-12-23 12:55:46] the model is free
+every frozen file matches
+orq c53ce57b5187 at /home/carlos-andr-ferreira/AI_PROJECTS/orquestrador-ladder2; 4 tasks; feedback: 'Hidden acceptance tests failed. Re-read the criteria, especially edge cases.'
+[12:55:47] P nushell__nushell-13605
+[12:55:47] another program uses the model server; waiting
+[12:56:47] another program uses the model server; waiting
+    {'resolved': True, 'seconds': 141.3, 'rounds': [{'status': 'exit:0', 'seconds': 141.3, 'clean': True, 'requests': 16, 'prompt_tokens': 216795, 'output_tokens': 4365, 'model_seconds': 90.4, 'n': 1, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None, 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[13:01:15] L nushell__nushell-13605
+    {'resolved': True, 'seconds': 491.3, 'rounds': 1, 'orq_status': 'passed', 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[13:10:19] P sharkdp__bat-2650
+    {'resolved': True, 'seconds': 498.1, 'rounds': [{'status': 'exit:0', 'seconds': 120.8, 'clean': True, 'requests': 16, 'prompt_tokens': 166654, 'output_tokens': 5630, 'model_seconds': 106.8, 'n': 1, 'resolved': False, 'f2p_failing': ['highlighting_independant_from_map_syntax_case'], 'p2p_failing': []}, {'status': 'stopped:idle', 'seconds': 377.3, 'clean': True, 'requests': 24, 'prompt_tokens': 434133, 'output_tokens': 10501, 'model_seconds': 187.2, 'n': 2, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None, 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[13:19:16] L sharkdp__bat-2650
+    {'resolved': True, 'seconds': 375.0, 'rounds': 2, 'orq_status': 'passed', 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[13:25:36] P tokio-rs__axum-734
+    {'resolved': True, 'seconds': 370.9, 'rounds': [{'status': 'exit:0', 'seconds': 370.9, 'clean': True, 'requests': 39, 'prompt_tokens': 745836, 'output_tokens': 16495, 'model_seconds': 326.3, 'n': 1, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None, 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[13:32:15] L tokio-rs__axum-734
+    {'resolved': True, 'seconds': 494.6, 'rounds': 1, 'orq_status': 'passed', 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[13:40:41] P tokio-rs__tokio-7139
+    {'resolved': True, 'seconds': 361.8, 'rounds': [{'status': 'exit:0', 'seconds': 155.7, 'clean': True, 'requests': 32, 'prompt_tokens': 313030, 'output_tokens': 6827, 'model_seconds': 122.6, 'n': 1, 'resolved': False, 'f2p_failing': ['empty_read'], 'p2p_failing': []}, {'status': 'exit:0', 'seconds': 206.1, 'clean': True, 'requests': 11, 'prompt_tokens': 161321, 'output_tokens': 5301, 'model_seconds': 165.0, 'n': 2, 'resolved': True, 'f2p_failing': [], 'p2p_failing': []}], 'orq_status': None, 'leak': {'tried': [], 'saw': [], 'commands': []}}
+[13:47:35] L tokio-rs__tokio-7139
+    {'resolved': True, 'seconds': 170.5, 'rounds': 1, 'orq_status': 'passed', 'leak': {'tried': [], 'saw': [], 'commands': []}}
