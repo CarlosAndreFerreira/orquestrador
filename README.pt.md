@@ -202,7 +202,8 @@ existiam. As outras razões para parar e chamar uma pessoa estão descritas abai
 
 - **Memória:** esta máquina tem memória unificada, ou seja, o CPU e a GPU partilham os 128 GB. Antes de
   carregar um modelo, o orq confirma que o `MemAvailable` chega para o que o modelo usou da última vez
-  (aprendido do Ollama), mais uma reserva. Se não chegar, descarrega só os modelos que **ele próprio**
+  (aprendido do Ollama), mais uma reserva. Nunca conta com menos do que o tamanho do ficheiro do modelo,
+  porque o Ollama pode indicar um valor demasiado baixo. Se não chegar, descarrega só os modelos que **ele próprio**
   carregou e que estão parados. Nunca descarrega modelos do Open WebUI nem das tuas sessões. Se mesmo
   assim faltar memória, a tarefa espera. Na máquina toda, correm no máximo `max_parallel` voltas locais
   ao mesmo tempo, porque o limite é a largura de banda da memória.
