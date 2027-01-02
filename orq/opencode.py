@@ -141,6 +141,15 @@ def tree_hash(root: Path) -> str:
     return h.hexdigest()
 
 
+def signature(name, args) -> str:
+    """One tool call as a short text: two calls have the same one only when name and input are the same. A long
+    input is cut, with a hash of all of it: two writes of one file often begin with the same lines."""
+    text = json.dumps(args, sort_keys=True)
+    if len(text) > 500:
+        text = f"{text[:500]}#{hashlib.sha256(text.encode()).hexdigest()[:16]}"
+    return f"{name}:{text}"
+
+
 def tool_calls(messages: list[dict]) -> list[str]:
     """Signatures (tool name + input) of the tool calls in a session, oldest first.
 
@@ -154,7 +163,7 @@ def tool_calls(messages: list[dict]) -> list[str]:
                 if state.get("status") == "streaming":
                     continue
                 inp = state.get("input", part.get("input"))
-                sigs.append(f"{part.get('name')}:{json.dumps(inp, sort_keys=True)[:500]}")
+                sigs.append(signature(part.get("name"), inp))
     return sigs
 
 
@@ -190,7 +199,9 @@ class LoopDetector:
     """Stops a round that repeats itself or does nothing.
 
     - `repeat`: the same tool call (same name and input) N times in a row. Local models loop like this, for
-      example calling the gate again and again after it passed (seen with qwen3-coder on 2026-12-01).
+      example calling the gate again and again after it passed (seen with qwen3-coder on 2026-12-01). Also a
+      cycle of different calls (A, B, C, A, B, C, ...) that comes N times in a row: an agent whose context is
+      compacted can read the same files again and again (arXiv 2612.29384). One new call ends the cycle.
     - `idle`: no change to the workspace for `idle_s` seconds after the first file change.
     - `first_edit_s`: stop if no file changes at all within `first_edit_s` seconds (0 = disabled).
     """
@@ -206,14 +217,25 @@ class LoopDetector:
             if self.last_hash is not None:
                 self.changed = True
             self.last_hash, self.last_change = workspace_hash, now
-        tail = calls[-self.repeat:]
-        if len(tail) == self.repeat and len(set(tail)) == 1:
-            return f"loop: the same tool call {self.repeat} times in a row"
+        size = self._cycle(calls)
+        if size:
+            what = "tool call" if size == 1 else f"{size} tool calls"
+            return f"loop: the same {what} {self.repeat} times in a row"
         if self.changed and now - self.last_change > self.idle_s:
             return f"idle: no file change for {int(self.idle_s)} s"
         if self.first_edit_s > 0 and not self.changed and now - self.started > self.first_edit_s:
             return f"no_first_edit: no file change for {int(self.first_edit_s)} s"
         return None
+
+    def _cycle(self, calls: list[str]) -> int:
+        """Length of the shortest series of calls that the list ends with `repeat` times in a row, or 0."""
+        if self.repeat < 1:
+            return 0
+        for size in range(1, len(calls) // self.repeat + 1):
+            tail = calls[-size * self.repeat:]
+            if tail[size:] == tail[:-size]:
+                return size
+        return 0
 
 
 @dataclass

@@ -358,6 +358,26 @@ class SupervisorTest(unittest.TestCase):
         self.assertIsNone(d.check(["gate:{}", "gate:{}"], "h1"))
         self.assertIn("loop", d.check(["edit:{}", "gate:{}", "gate:{}", "gate:{}"], "h1"))
 
+    def test_a_cycle_of_different_calls_is_a_loop(self):
+        def check(calls):
+            return LoopDetector(repeat=3, idle_s=999).check(calls, "h1")
+        self.assertEqual(check(["x", *["a", "b", "c"] * 3]), "loop: the same 3 tool calls 3 times in a row")
+        self.assertIn("loop", check(["a", "b"] * 3) or "")
+        self.assertIn("loop", check(["a", "a", "b"] * 3) or "", "a call may come twice in one turn of the cycle")
+        self.assertIn("loop", check([*["a", "b", "c"] * 3, "a"]) or "", "the check can come in the middle of a turn")
+        self.assertIn("loop", check([str(i) for i in range(20)] * 3) or "", "a long cycle")
+        self.assertIsNone(check(["a", "b", "c"] * 2), "two turns are not enough")
+        self.assertIsNone(check(["a", "b", "c", "a", "b", "c", "a", "b"]), "the third turn is not complete")
+        self.assertIsNone(check([*["a", "b", "c"] * 3, "d"]), "it is over")
+        self.assertIsNone(check([]))
+
+    def test_the_same_checks_between_different_edits_are_not_a_loop(self):
+        calls = [c for i in range(6) for c in (f"edit:{i}", "read:m.py", "bash:pytest")]
+        self.assertIsNone(LoopDetector(repeat=3, idle_s=999).check(calls, "h1"))
+
+    def test_loop_repeat_zero_still_turns_the_rule_off(self):
+        self.assertIsNone(LoopDetector(repeat=0, idle_s=999).check(["a"] * 9, "h1"))
+
     def test_idle_after_change(self):
         d = LoopDetector(repeat=3, idle_s=0)
         d.check([], "h1")
@@ -386,6 +406,13 @@ class SupervisorTest(unittest.TestCase):
         msgs = [{"content": [{"type": "text", "text": "x"},
                              {"type": "tool", "name": "shell", "state": {"input": {"command": "ls"}}}]}]
         self.assertEqual(tool_calls(msgs), ['shell:{"command": "ls"}'])
+
+    def test_opencode_long_calls_that_differ_at_the_end_are_different(self):
+        def sigs(*ends):
+            return tool_calls([self._message(*("x" * 2000 + e for e in ends))])
+        self.assertEqual(len(set(sigs("1", "2", "3"))), 3)
+        self.assertEqual(len(set(sigs("1", "1", "1"))), 1)
+        self.assertLess(len(sigs("1")[0]), 600, "a signature stays short")
 
     @staticmethod
     def _message(*commands, status="completed"):
