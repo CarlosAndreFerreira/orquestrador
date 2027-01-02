@@ -4,7 +4,7 @@ All three CLIs can write one JSON event per line (`--output-format stream-json` 
 events while the agent works, turns each tool call into a signature, and stops the agent with the same rules as a
 local round:
 
-- loop: the same tool call (name and input) N times in a row;
+- loop: the same tool call (name and input), or the same series of calls, N times in a row;
 - idle: no file change for `idle_s` seconds after the first change;
 - stalled: no event at all for `stall_s` seconds (a hung CLI or a lost connection).
 
@@ -28,22 +28,22 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from orq.opencode import LoopDetector, tree_hash
+from orq.opencode import LoopDetector, signature, tree_hash
 from orq.proc import group_alive, kill_group
 
 
 def tool_signatures(event: dict) -> list[str]:
     """Tool-call signatures in one stream event, in the same form as opencode.tool_calls()."""
     if event.get("type") == "assistant":                                   # Claude Code
-        return [f"{c.get('name')}:{json.dumps(c.get('input'), sort_keys=True)[:500]}"
+        return [signature(c.get("name"), c.get("input"))
                 for c in (event.get("message") or {}).get("content") or []
                 if isinstance(c, dict) and c.get("type") == "tool_use"]
     if event.get("type") == "tool_execution_start":                         # Pi
-        return [f"{event.get('toolName')}:{json.dumps(event.get('args'), sort_keys=True)[:500]}"]
+        return [signature(event.get("toolName"), event.get("args"))]
     su = event.get("step_update") if event.get("event") == "step_update" else None
     if su and su.get("step_type") == "tool" and su.get("state") == "ACTIVE":   # Antigravity: count each call once
         params = (su.get("tool_info") or {}).get("parameters")
-        return [f"{su.get('tool_name')}:{json.dumps(params, sort_keys=True)[:500]}"]
+        return [signature(su.get("tool_name"), params)]
     return []
 
 

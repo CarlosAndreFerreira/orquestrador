@@ -41,6 +41,24 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(stream.tool_signatures({"event": "step_update", "step_update": {
             "step_type": "agent_response", "state": "DONE"}}), [])
 
+    def test_long_calls_that_differ_at_the_end_are_different(self):
+        def claude(c):
+            return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write", "input": c}]}}
+
+        def pi(c):
+            return {"type": "tool_execution_start", "toolName": "write", "args": c}
+
+        def agy(c):
+            return {"event": "step_update", "step_update": {
+                "step_type": "tool", "state": "ACTIVE", "tool_name": "write", "tool_info": {"parameters": c}}}
+        for event in (claude, pi, agy):
+            with self.subTest(event.__name__):
+                def sigs(*ends, event=event):
+                    return [s for e in ends for s in
+                            stream.tool_signatures(event({"content": "x" * 2000 + e, "path": "m.py"}))]
+                self.assertIsNone(LoopDetector(3, 999).check(sigs("1", "2", "3"), "h1"), "three different writes")
+                self.assertIn("loop", LoopDetector(3, 999).check(sigs("1", "1", "1"), "h1") or "", "the same write")
+
     def test_final_result_is_flattened(self):
         self.assertEqual(stream.final_result({"type": "result", "result": "x"})["result"], "x")
         self.assertEqual(stream.final_result({"event": "result", "result": {"status": "SUCCESS"}}),
